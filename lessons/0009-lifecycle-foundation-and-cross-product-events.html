@@ -1,0 +1,1080 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lesson 0009: ライフサイクルイベント共通基盤と横断イベント（BusinessEvent / Instruction / PrimitiveInstruction / Create_TradeState、Execution + ContractFormation、QuantityChange、Split + PartyChange と Qualify_* 関数）</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="./index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="./index.html">カリキュラム一覧</a>
+        <a href="./0001-cdm-top-down-overview.html">Lesson 0001</a>
+        <a href="./0002-trade-tradableproduct-party.html">Lesson 0002</a>
+        <a href="./0003-pricequantity-fx-rate-and-scoped-references.html">Lesson 0003</a>
+        <a href="./0004-fx-spot-forward-swap-settlementpayout.html">Lesson 0004</a>
+        <a href="./0005-ndf-nds-cashsettlementterms-fixing.html">Lesson 0005</a>
+        <a href="./0006-fx-vanilla-option-ndo-optionpayout.html">Lesson 0006</a>
+        <a href="./0007-fx-asian-barrier-gap-options.html">Lesson 0007</a>
+        <a href="./0008-synthetic-multi-forward-mapping.html">Lesson 0008</a>
+        <a href="./0009-lifecycle-foundation-and-cross-product-events.html" class="active">Lesson 0009: ライフサイクル共通基盤</a>
+        <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Phase 4 · Lesson 0009 · Lifecycle Foundation &amp; Cross-Product Business Events</div>
+      <h1>ライフサイクルイベント共通基盤と横断イベント（<code>BusinessEvent</code> / <code>Instruction</code> /
+        <code>PrimitiveInstruction</code> / <code>Create_TradeState</code> の実行順序、約定・契約成立、増額・解約、更改・配分・清算と
+        <code>Qualify_*</code> 関数）
+      </h1>
+      <p class="lesson-subtitle">
+        Phase 4（為替取引のライフサイクルイベント詳細）の導入として、すべての金融商品・為替デリバティブに共通する CDM イベント実行エンジン（<code>Create_BusinessEvent</code>・<code>Create_Split</code>・<code>Create_TradeState</code>）の適用順序と、横断的な基本イベント（約定 <code>Execution</code>、契約成立 <code>ContractFormation</code>、増額・一部解約・全解約 <code>QuantityChange</code>、更改・配分・清算 <code>Split</code> + <code>PartyChange</code>）および <code>Qualify_*</code> 関数の判定ロジックを、一次ソース（<code>event-common-type.rosetta</code>、<code>event-common-func.rosetta</code>、<code>event-qualification-func.rosetta</code>）に基づいて整理します。
+      </p>
+    </header>
+
+    <div class="callout callout-mission">
+      <div class="callout-title">🎯 このレッスンの到達ゴール（Missionへの接続）</div>
+      <p style="margin-bottom: 0;">
+        ① <code>BusinessEvent</code> → <code>Instruction</code> → <code>PrimitiveInstruction</code> の階層構造と 2つの必須制約（<code>ExclusiveSplitPrimitive</code>・<code>NewTrade</code>）、ならびに <code>Create_TradeState</code> の11段階パイプライン順序を追跡でき、② <strong>約定＋契約成立</strong>（<code>Executed</code> → <code>Formed</code>）、<strong>増額・一部/全解約</strong>（新 <code>TradeLot</code> 追加 vs 既存ロット更新、解約金 <code>UnscheduledTransfer</code>、および FX の <code>derivedQuantity</code> 整合性上の注意点）、<strong>更改・配分・清算</strong>（<code>Split</code> + <code>PartyChange</code> + 残高ゼロ閉鎖）の正規マッピングを設計でき、③ <code>Qualify_*</code> 関数における <code>intent</code> の要否（特に <code>intent is absent</code> を要求する関数の実コード仕様）を踏まえてイベントデータをレビューできるようになります。
+      </p>
+    </div>
+
+    <!-- Section 1: Lifecycle Execution Engine -->
+    <section>
+      <h2>1. ライフサイクルイベント共通基盤と <code>Create_TradeState</code> の実行順序</h2>
+      <p>
+        Phase 3 までは「ある時点における取引の静的な断面（<code>Trade</code>・<code>TradableProduct</code>・<code>Payout</code>）」を学びました。Phase 4 では、その取引が約定から満期・解約・更改に至るまで<strong>どのように状態遷移（State Transition）するか</strong>を扱います。<br />
+        CDM のイベント設計は、<strong>「不変の取引状態（<code>before: TradeState</code>）に対して、小さなプリミティブ命令（<code>PrimitiveInstruction</code>）を合成して適用し、新しい取引状態（<code>after: TradeState</code>）を関数的に生成する」</strong>というモデルを採用しています。
+      </p>
+
+      <h3>1-1. トップダウン型階層と一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の各階層をクリックして、一次ソース（<code>.rosetta</code>）の型・制約・関数定義と、FX 実務における役割・JSON 表現を確認してください。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="business-event">
+            <span class="node-level">Layer 1 · Event Envelope</span>
+            <span class="node-name">BusinessEvent</span>
+            <span class="node-ja">イベント全体・日付・intent・after 状態配列</span>
+          </button>
+          <div class="tree-arrow">↓ <code>instruction (0..*)</code></div>
+
+          <button class="tree-node-btn" data-node="instruction">
+            <span class="node-level">Layer 2 · Per-Trade Unit</span>
+            <span class="node-name">Instruction</span>
+            <span class="node-ja">before 取引参照と 2つの必須制約</span>
+          </button>
+          <div class="tree-arrow">↓ <code>primitiveInstruction (0..1)</code></div>
+
+          <button class="tree-node-btn" data-node="primitive-instruction">
+            <span class="node-level">Layer 3 · Atomic Inputs</span>
+            <span class="node-name">PrimitiveInstruction</span>
+            <span class="node-ja">13種類のプリミティブ命令コンテナ</span>
+          </button>
+          <div class="tree-arrow">↓ <code>Create_BusinessEvent</code> 分岐</div>
+
+          <button class="tree-node-btn" data-node="create-business-event">
+            <span class="node-level">Engine 1 · 1-to-N Dispatcher</span>
+            <span class="node-name">Create_BusinessEvent / Create_Split</span>
+            <span class="node-ja">split / exercise / 単一遷移の振り分け</span>
+          </button>
+          <div class="tree-arrow">↓ 各分岐ごとに実行</div>
+
+          <button class="tree-node-btn" data-node="create-trade-state">
+            <span class="node-level">Engine 2 · 11-Stage Pipeline</span>
+            <span class="node-name">Create_TradeState</span>
+            <span class="node-ja">11段階の固定実行順序と closedState 付与</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">FX 実務・JSON の要点</button>
+          </div>
+
+          <!-- Node 1: BusinessEvent -->
+          <div class="node-detail-card" data-node-content="business-event" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-workflow-type.rosetta (L72-L85) &amp; event-common-type.rosetta (L60-L69)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">EventInstruction</span>:
+    intent <span class="ty">EventIntentEnum</span> (0..1)
+    corporateActionIntent <span class="ty">CorporateActionTypeEnum</span> (0..1)
+    eventDate <span class="ty">date</span> (0..1)
+    eventTime <span class="ty">TimeZone</span> (0..1)
+    effectiveDate <span class="ty">date</span> (0..1)
+    effectiveTime <span class="ty">TimeZone</span> (0..1)
+    packageInformation <span class="ty">IdentifiedList</span> (0..1)
+    instruction <span class="ty">Instruction</span> (0..*)
+
+<span class="kw">type</span> <span class="ty">BusinessEvent</span> <span class="kw">extends</span> <span class="ty">EventInstruction</span>:
+    <span class="mt">[metadata key]</span>
+    <span class="mt">[rootType]</span>
+    eventQualifier <span class="ty">string</span> (0..1)
+    after <span class="ty">TradeState</span> (0..*)
+
+    <span class="cd">condition</span> EventDate:
+        eventDate <span class="kw">exists</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <strong>金融実務での役割</strong>：取引に起きた1つの不可分（Atomic）なライフサイクルイベント（約定、一部解約、更改、清算、決済など）全体を表します。
+              </p>
+              <ul>
+                <li><code>eventDate</code>：イベントが発生・合意された日（<code>BusinessEvent</code> では <code>condition EventDate</code> により必須）。</li>
+                <li><code>effectiveDate</code>：契約上の効力発生日（例：一部解約の合意日と効力日が異なる場合に区別）。</li>
+                <li><code>intent</code>：プリミティブ構成だけでは一意に判別できないイベントの意図（<code>Novation</code>、<code>Clearing</code>、<code>Allocation</code> 等）。</li>
+                <li><code>eventQualifier</code>：<code>Qualify_*</code> 関数によって自動推論される分類名（例：<code>"Execution"</code>、<code>"ContractFormation"</code>、<code>"Novation"</code>）。</li>
+                <li><code>after (0..*)</code>：遷移後の <code>TradeState</code> 配列。更改や清算のように1件の取引から複数件の状態が生まれる場合は複数要素を保持します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 2: Instruction -->
+          <div class="node-detail-card" data-node-content="instruction" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L31-L43)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">Instruction</span>:
+    <span class="mt">[rootType]</span>
+    primitiveInstruction <span class="ty">PrimitiveInstruction</span> (0..1)
+    before <span class="ty">TradeState</span> (0..1)
+        <span class="mt">[metadata reference]</span>
+
+    <span class="cd">condition</span> ExclusiveSplitPrimitive:
+        <span class="kw">if</span> primitiveInstruction -> split <span class="kw">exists</span>
+        <span class="kw">then</span> primitiveInstruction -> split <span class="kw">only exists</span>
+
+    <span class="cd">condition</span> NewTrade:
+        (<span class="kw">if</span> primitiveInstruction -> execution <span class="kw">exists</span> <span class="kw">then</span> before <span class="kw">is absent</span> <span class="kw">else</span> True)
+            <span class="kw">and</span> (<span class="kw">if</span> before <span class="kw">is absent</span> <span class="kw">then</span> primitiveInstruction -> execution <span class="kw">exists</span> <span class="kw">else</span> True)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <strong>1件の対象取引に対する命令単位</strong>です。<code>BusinessEvent -> instruction</code> が <code>(0..*)</code> のため、コンプレッションのように複数取引を同時に処理する場合は複数の <code>Instruction</code> を並べます。
+              </p>
+              <ul>
+                <li><strong>制約① <code>ExclusiveSplitPrimitive</code></strong>：<code>split</code> を指定した場合、同じ <code>PrimitiveInstruction</code> 内に <code>partyChange</code> や <code>quantityChange</code> を並列に書けません。分割後の各取引への操作は、必ず <code>split -> breakdown</code> の内側に記述します。</li>
+                <li><strong>制約② <code>NewTrade</code></strong>：「<code>execution</code> が存在する」ことと「<code>before</code> が空（absent）である」ことは同値（双方向条件）です。新規約定に <code>before</code> は付けられず、逆に <code>before</code> なしに既存取引変更命令は実行できません。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 3: PrimitiveInstruction -->
+          <div class="node-detail-card" data-node-content="primitive-instruction" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L45-L58)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">PrimitiveInstruction</span>:
+    contractFormation <span class="ty">ContractFormationInstruction</span> (0..1)
+    execution         <span class="ty">ExecutionInstruction</span> (0..1)
+    exercise          <span class="ty">ExerciseInstruction</span> (0..1)
+    partyChange       <span class="ty">PartyChangeInstruction</span> (0..1)
+    quantityChange    <span class="ty">QuantityChangeInstruction</span> (0..1)
+    reset             <span class="ty">ResetInstruction</span> (0..1)
+    split             <span class="ty">SplitInstruction</span> (0..1)
+    termsChange       <span class="ty">TermsChangeInstruction</span> (0..1)
+    transfer          <span class="ty">TransferInstruction</span> (0..1)
+    indexTransition   <span class="ty">IndexTransitionInstruction</span> (0..1)
+    stockSplit        <span class="ty">StockSplitInstruction</span> (0..1)
+    observation       <span class="ty">ObservationInstruction</span> (0..1)
+    valuation         <span class="ty">ValuationInstruction</span> (0..1)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                現行一次ソースでは <strong>13種類</strong>のプリミティブ命令属性を持ちます。FX ライフサイクルで主に使うのは以下の9種類です。
+              </p>
+              <ul>
+                <li><strong>Lesson 0009（本課）で扱う横断プリミティブ</strong>：<code>execution</code>、<code>contractFormation</code>、<code>quantityChange</code>、<code>partyChange</code>、<code>split</code>、および手数料用の <code>transfer</code>。</li>
+                <li><strong>Lesson 0010〜0013 で扱う FX 個別イベント</strong>：物理受渡決済・Roll の <code>transfer</code> / <code>termsChange</code>、NDF / アジアンの Fixing 観測 <code>reset</code>、オプション権利行使の <code>exercise</code>。</li>
+                <li>（<code>indexTransition</code> は金利指標移行、<code>stockSplit</code> は株式分割、<code>observation</code> は信用/コーポレートアクション観測、<code>valuation</code> は時価評価履歴更新用）。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 4: Create_BusinessEvent -->
+          <div class="node-detail-card" data-node-content="create-business-event" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-func.rosetta (L887-L895, L2110-L2142)</span>
+              </div>
+              <pre><code><span class="kw">func</span> Create_BusinessEvent:
+    <span class="mt">[creation BusinessEvent]</span>
+    <span class="kw">inputs</span>:
+        instruction <span class="ty">Instruction</span> (1..*)
+        intent <span class="ty">EventIntentEnum</span> (0..1)
+        eventDate <span class="ty">date</span> (1..1)
+        effectiveDate <span class="ty">date</span> (1..1)
+    <span class="kw">output</span>:
+        businessEvent <span class="ty">BusinessEvent</span> (1..1)
+    ...
+    <span class="kw">add</span> businessEvent -> after:
+        instruction
+            <span class="kw">extract</span>
+                <span class="kw">if</span> item -> primitiveInstruction -> split <span class="kw">exists</span>
+                <span class="kw">then</span> Create_Split(
+                        item -> primitiveInstruction -> split -> breakdown,
+                        item -> before)
+                <span class="kw">else if</span> item -> primitiveInstruction -> exercise <span class="kw">exists</span>
+                <span class="kw">then</span> Create_Exercise(
+                        item -> primitiveInstruction -> exercise,
+                        item -> before)
+                <span class="kw">else</span> [Create_TradeState(item -> primitiveInstruction, item -> before)]
+            <span class="kw">then flatten</span>
+
+<span class="kw">func</span> Create_Split:
+    <span class="kw">inputs</span>:
+        breakdown <span class="ty">PrimitiveInstruction</span> (1..*)
+        originalTrade <span class="ty">TradeState</span> (1..1)
+    <span class="kw">output</span>:
+        splitTrade <span class="ty">TradeState</span> (1..*)
+    <span class="kw">add</span> splitTrade:
+        breakdown <span class="kw">extract</span> Create_TradeState(item, originalTrade)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>Create_BusinessEvent</code> は、出力が「1件か複数件（1-to-N）か」で呼び出し先を切り替えるディスパッチャです。
+              </p>
+              <ul>
+                <li><strong>分岐① <code>split</code> が存在</strong>：<code>Create_Split</code> を呼び出し、<code>breakdown</code> の各要素（<i>N</i> 個）について <code>originalTrade</code> のコピーへ <code>Create_TradeState</code> を適用し、<i>N</i> 件の <code>TradeState</code> を返します。</li>
+                <li><strong>分岐② <code>exercise</code> が存在</strong>：<code>Create_Exercise</code> を呼び出し、元オプションの減額・閉鎖状態と、新規生成される Replacement Trade（FX 現物受渡取引など）の複数 <code>TradeState</code> を返します（Lesson 0012 で詳述）。</li>
+                <li><strong>分岐③ 上記以外</strong>：単一の <code>Create_TradeState</code> を呼び出し、長さ 1 の配列として <code>after</code> に追加します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 5: Create_TradeState -->
+          <div class="node-detail-card" data-node-content="create-trade-state" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-func.rosetta (L2147-L2250 要約)</span>
+              </div>
+              <pre><code><span class="kw">func</span> Create_TradeState:
+    <span class="kw">inputs</span>:
+        primitiveInstruction <span class="ty">PrimitiveInstruction</span> (0..1)
+        before <span class="ty">TradeState</span> (0..1)
+    <span class="kw">output</span>:
+        after <span class="ty">TradeState</span> (1..1)
+
+    <span class="cm">// 11段階の固定パイプライン（前段の出力を次段の入力へ渡す）</span>
+    <span class="kw">alias</span> execution:         <span class="cm">// 1. Create_Execution (before なし時)</span>
+    <span class="kw">alias</span> quantityChange:    <span class="cm">// 2. Create_QuantityChange(…, execution)</span>
+    <span class="kw">alias</span> termsChange:       <span class="cm">// 3. Create_TermsChange(…, quantityChange)</span>
+    <span class="kw">alias</span> partyChange:       <span class="cm">// 4. Create_PartyChange(…, termsChange)</span>
+    <span class="kw">alias</span> contractFormation: <span class="cm">// 5. Create_ContractFormation(…, partyChange)</span>
+    <span class="kw">alias</span> transfer:          <span class="cm">// 6. Create_Transfer(…, contractFormation)</span>
+    <span class="kw">alias</span> reset:             <span class="cm">// 7. Create_Reset(…, transfer)</span>
+    <span class="kw">alias</span> indexTransition:   <span class="cm">// 8. Create_IndexTransitionTermsChange(…, reset)</span>
+    <span class="kw">alias</span> observation:       <span class="cm">// 9. Create_Observation(…, indexTransition)</span>
+    <span class="kw">alias</span> valuation:         <span class="cm">// 10. Create_Valuation(…, observation)</span>
+    <span class="kw">alias</span> stockSplit:        <span class="cm">// 11. Create_StockSplit(…, valuation)</span>
+
+    <span class="cd">condition</span> NoSplit:
+        primitiveInstruction -> split <span class="kw">is absent</span>
+
+    <span class="kw">set</span> after: stockSplit
+    <span class="kw">set</span> after -> state -> closedState:
+        <span class="kw">if</span> contractFormation -> state -> positionState = PositionStatusEnum -> Closed
+        <span class="kw">then</span> ClosedState {
+                state: ClosedStateEnum -> Terminated,
+                activityDate: empty, <span class="cm">// TODO: set this property</span>
+                ...
+            }</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>Create_TradeState</code> は、1つの <code>PrimitiveInstruction</code> に複数命令が含まれている場合でも<strong>常に決定的な11段階の順序</strong>で中間状態をリレーします。
+              </p>
+              <ul>
+                <li><code>execution</code> は必ず1番目、<code>quantityChange</code> → <code>termsChange</code> → <code>partyChange</code> の後に <code>contractFormation</code>（5番目）が実行されます。</li>
+                <li><strong>6番目の <code>transfer</code> は <code>partyChange</code>（4番目）の後</strong>に実行される点が実務上重要です。仮に <code>partyChange</code> が過去の <code>transferHistory</code> をクリアしても、そのイベント自体に付随する手数料（<code>transfer</code>）はクリア後に追記されます。</li>
+                <li>最後に <code>positionState = Closed</code> であれば <code>closedState -> state = Terminated</code> が設定されます（詳細は Section 4 の補足参照）。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <h3>1-2. <code>Create_TradeState</code> の11段階実行パイプラインと影響領域</h3>
+      <p>
+        <code>Create_TradeState</code>（<code>event-common-func.rosetta:L2147-L2250</code>）では、<code>execution</code> を必ず先頭、<code>contractFormation</code> を取引属性更新の後に配置し、中間の <strong><code>quantityChange</code>・<code>termsChange</code>・<code>partyChange</code> の3つは <code>Trade</code> 内の互いに独立した構成要素を更新する</strong>設計になっています。一方、<strong>順序 4（<code>partyChange</code>）と順序 6（<code>transfer</code>）はどちらも <code>transferHistory</code> に作用するため同時指定時の順序（4 → 6）に意味があり</strong>、<code>Create_TradeState</code> が常に固定順序で実行することで整合性を保ちます（例：更改手数料を伴う Novation では <code>partyChange</code> と <code>transfer</code> を同一 <code>PrimitiveInstruction</code> に同時指定し、旧履歴をクリアした後に新取引の手数料を追記します。<code>ingest-fpml-confirmation-workflowstep-func.rosetta:L246-L266</code> 参照）。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 7%;">順序</th>
+            <th style="width: 21%;">プリミティブ属性 / 関数</th>
+            <th style="width: 34%;">更新される <code>TradeState</code> 内の属性</th>
+            <th style="width: 38%;">FX 取引での主な利用場面</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>1</strong></td>
+            <td><code>execution</code><br /><code>Create_Execution</code></td>
+            <td><code>trade</code> 全体の新規構築、<code>state -> positionState = Executed</code></td>
+            <td>FX Spot / Forward / Swap / NDF / Option の新規約定（<code>before</code> なし）。</td>
+          </tr>
+          <tr>
+            <td><strong>2</strong></td>
+            <td><code>quantityChange</code><br /><code>Create_QuantityChange</code></td>
+            <td><code>trade -> tradeLot</code>（数量・価格更新または新ロット追加）、全残高0時に <code>positionState = Closed</code></td>
+            <td>増額、一部解約、全解約、更改・清算時の元取引クローズ（残高0置換）。</td>
+          </tr>
+          <tr>
+            <td><strong>3</strong></td>
+            <td><code>termsChange</code><br /><code>Create_TermsChange</code></td>
+            <td><code>trade -> product</code>、<code>ancillaryParty</code>、<code>adjustment</code></td>
+            <td>契約条件変更（Renegotiation）、期日延長（Roll）における満期日・条件更新。</td>
+          </tr>
+          <tr>
+            <td><strong>4</strong></td>
+            <td><code>partyChange</code><br /><code>Create_PartyChange</code></td>
+            <td><code>trade -> counterparty</code> / <code>party</code> / <code>tradeIdentifier</code> / <code>partyRole</code> / <code>documentation</code>、<strong><code>transferHistory</code> を空にクリア</strong></td>
+            <td>更改（Novation）、ファンド配分（Allocation）、CCP 清算（Clearing）。</td>
+          </tr>
+          <tr>
+            <td><strong>5</strong></td>
+            <td><code>contractFormation</code><br /><code>Create_ContractFormation</code></td>
+            <td><code>trade -> contractDetails -> documentation</code>（<code>LegalAgreement</code> 追加）、<code>state -> positionState = Formed</code></td>
+            <td>コンファメーション成立・ISDA Master Agreement 紐づけ（約定と同時または後続で実行）。</td>
+          </tr>
+          <tr>
+            <td><strong>6</strong></td>
+            <td><code>transfer</code><br /><code>Create_Transfer</code></td>
+            <td><code>transferHistory</code> への <code>TransferState</code> 追記</td>
+            <td>オプションプレミアム支払、解約金（Unwinding Fee）、FX 受渡決済・NDF 差金決済。</td>
+          </tr>
+          <tr>
+            <td><strong>7</strong></td>
+            <td><code>reset</code><br /><code>Create_Reset</code></td>
+            <td><code>resetHistory</code> への <code>Reset</code> 追記</td>
+            <td>NDF / NDS の Fixing 確定、アジアンオプションの複数日観測平均確定（Lesson 0011/0013）。</td>
+          </tr>
+          <tr>
+            <td><strong>8</strong></td>
+            <td><code>indexTransition</code><br /><code>Create_IndexTransitionTermsChange</code></td>
+            <td><code>trade -> tradeLot -> priceQuantity</code>（<code>price -> value</code> へのスプレッド加算および <code>observable -> Index -> InterestRateIndex</code> の置換）</td>
+            <td>金利デリバティブの参照金利指標移行（IBOR → RFR）用。FX では通常不使用。</td>
+          </tr>
+          <tr>
+            <td><strong>9</strong></td>
+            <td><code>observation</code><br /><code>Create_Observation</code></td>
+            <td><code>observationHistory</code>（<code>ObservationEvent</code> の追記）</td>
+            <td>クレジットイベントやコーポレートアクション等の観測イベント記録用。</td>
+          </tr>
+          <tr>
+            <td><strong>10</strong></td>
+            <td><code>valuation</code><br /><code>Create_Valuation</code></td>
+            <td><code>valuationHistory</code>（<code>Valuation</code> の追記または置換）</td>
+            <td>FX 取引の MTM 時価評価履歴（<code>Valuation</code>）の記録に横断的に使用可能。</td>
+          </tr>
+          <tr>
+            <td><strong>11</strong></td>
+            <td><code>stockSplit</code><br /><code>Create_StockSplit</code></td>
+            <td><code>trade -> tradeLot -> priceQuantity</code>（内部で <code>QuantityChangeInstruction (Replace)</code> を生成し、株式の <code>quantity -> value</code> と <code>price -> value</code> を更新）</td>
+            <td>株式デリバティブの株式分割・併合調整用。FX では不使用。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">※ドキュメントとの差分・注意点（<code>docs/event-model.md</code> vs 現行 <code>.rosetta</code>）</div>
+        <p style="margin-bottom: 0;">
+          二次資料である <code>common-domain-model/docs/event-model.md</code> には、現行の一次ソース（<code>rosetta-source</code>）との間に複数の乖離があります。<br />
+          ① <strong>プリミティブ命令の個数</strong>：<code>docs/event-model.md:L330-L406</code> では <code>PrimitiveInstruction</code> を「9つの基本操作」と記述していますが、現行の <code>event-common-type.rosetta:L45-L58</code> では <code>indexTransition</code>・<code>stockSplit</code>・<code>observation</code>・<code>valuation</code> の4つが加わった<strong>13属性</strong>です。<br />
+          ② <strong>Event Qualification 関数の件数</strong>：<code>docs/event-model.md:L794</code> では「23件のライフサイクルイベントが定義済み」と記述していますが、現行の <code>event-qualification-func.rosetta</code> には<strong>35件</strong>の <code>Qualify_*</code> 関数が定義されています。<br />
+          ③ <strong><code>TradeState</code> の属性数</strong>：<code>docs/event-model.md:L94-L101</code> では4属性のみですが、現行の <code>event-common-type.rosetta:L198-L206</code> では <code>observationHistory</code> と <code>valuationHistory</code> を含む<strong>6属性</strong>です。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 2: Execution & ContractFormation -->
+    <section>
+      <h2>2. 約定（<code>Execution</code>）と契約成立（<code>ContractFormation</code>）</h2>
+      <p>
+        取引のライフサイクルは、当事者間での取引成立（<strong>約定 / Execution</strong>）と、それに続く法的拘束力のある契約書の確定・基本契約への紐づけ（<strong>契約成立 / Contract Formation</strong>）から始まります。
+      </p>
+
+      <h3>2-1. 推奨設計：2ステップ分離と1ステップ合成の使い分け</h3>
+      <p>
+        CDM では <code>Execution</code> と <code>ContractFormation</code> が意図的に2つの独立したプリミティブに分離されています。実務の取引フローに応じて、次の2通りの正規パターンを使い分けます。
+      </p>
+      <ul>
+        <li><strong>パターン A（2ステップ分離）</strong>：まず <code>execution</code> のみの <code>BusinessEvent</code> で <code>positionState = Executed</code> の <code>TradeState</code> を生成します（例：ブロック約定や電子取引所での約定直後）。その後、コンファメーション照合やファンド配分が完了した時点で、<code>before</code> にその <code>TradeState</code> を渡して <code>contractFormation</code> を実行し、ISDA Master Agreement を紐づけて <code>positionState = Formed</code> へ遷移させます。</li>
+        <li><strong>パターン B（1ステップ合成）</strong>：相対の FX 取引など、約定と同時に既存 ISDA Master Agreement 配下で法的契約が確定する場合は、1つの <code>PrimitiveInstruction</code> 内に <code>execution</code> と <code>contractFormation</code> を両方記述します（<code>before</code> は空）。<code>Create_TradeState</code> が1番目に <code>Create_Execution</code>、5番目に <code>Create_ContractFormation</code> を連続実行し、1イベントで <code>positionState = Formed</code> の取引を生成します。</li>
+      </ul>
+
+      <h3>2-2. 一次ソース仕様と FX Forward 検証済み JSON の追跡</h3>
+      <p>
+        <code>rosetta-source/src/main/resources/functions/business-event/</code> には、FX Forward（<code>EUR 10,000,000</code> / <code>USD 9,175,000</code>、レート <code>0.9175 = 0.9130 + 0.0045</code>）を対象とした <code>Execution</code> および <code>ContractFormation</code> の検証済み入出力 JSON が用意されています。一次ソースの定義と照合しましょう。
+      </p>
+
+      <div class="code-header">
+        <span>event-common-type.rosetta (L25-L29, L113-L127) &amp; event-common-func.rosetta (L441-L496)</span>
+      </div>
+      <pre><code><span class="kw">type</span> <span class="ty">ContractFormationInstruction</span>:
+    legalAgreement <span class="ty">LegalAgreement</span> (0..*)
+    <span class="cd">condition</span> ExecutedAgreements: <span class="cm">// 法的契約を紐づけるなら締結日（agreementDate）が必須</span>
+        <span class="kw">if</span> legalAgreement <span class="kw">exists</span>
+        <span class="kw">then</span> legalAgreement -> agreementDate <span class="kw">exists</span>
+
+<span class="kw">func</span> Create_Execution:
+    <span class="kw">inputs</span>: instruction <span class="ty">ExecutionInstruction</span> (1..1)
+    <span class="kw">output</span>: execution <span class="ty">TradeState</span> (1..1)
+    <span class="kw">set</span> execution -> trade -> product: instruction -> product
+    <span class="kw">add</span> execution -> trade -> tradeLot:
+        TradeLot { priceQuantity: instruction -> priceQuantity, lotIdentifier: instruction -> lotIdentifier }
+    ...
+    <span class="kw">set</span> execution -> state -> positionState: PositionStatusEnum -> Executed
+
+<span class="kw">func</span> Create_ContractFormation:
+    <span class="kw">inputs</span>:
+        instruction <span class="ty">ContractFormationInstruction</span> (1..1)
+        execution <span class="ty">TradeState</span> (1..1)
+    <span class="kw">output</span>: contractFormation <span class="ty">TradeState</span> (1..1)
+    <span class="kw">set</span> contractFormation: execution
+    <span class="kw">set</span> contractFormation -> trade -> contractDetails -> documentation:
+        [instruction -> legalAgreement, contractFormation -> trade -> contractDetails -> documentation]
+            <span class="kw">distinct</span>
+    <span class="kw">set</span> contractFormation -> state -> positionState: PositionStatusEnum -> Formed</code></pre>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24%;">比較項目</th>
+            <th style="width: 38%;">Step 1: FX Forward 約定<br /><span class="cite-badge">execution-fx-forward-func-output.json</span></th>
+            <th style="width: 38%;">Step 2: FX Forward 契約成立<br /><span class="cite-badge">contract-formation-fx-forward-func-output.json</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>instruction[0] -> before</code></td>
+            <td><strong>なし（absent）</strong>（<code>Instruction -> condition NewTrade</code> に適合）</td>
+            <td>Step 1 で生成された <code>TradeState</code>（EUR 10M / USD 9.175M の FX Forward）</td>
+          </tr>
+          <tr>
+            <td><code>primitiveInstruction</code></td>
+            <td><code>execution</code>（<code>product</code>, <code>priceQuantity</code>, <code>counterparty</code>, <code>parties</code>, <code>tradeDate</code>, <code>tradeIdentifier</code>）</td>
+            <td><code>contractFormation</code>（<code>legalAgreement</code> 配列に ISDA Master Agreement を指定可能。契約書なしの場合は省略可）</td>
+          </tr>
+          <tr>
+            <td><code>BusinessEvent -> intent</code></td>
+            <td><code>null</code>（absent が必須。設定すると <code>Qualify_Execution</code> が偽になる）</td>
+            <td><code>"ContractFormation"</code>（<code>primitiveInstruction</code> 省略時はこの <code>intent</code> が判定根拠になる）</td>
+          </tr>
+          <tr>
+            <td><code>eventQualifier</code></td>
+            <td><code>"Execution"</code>（<code>event-qualification-func.rosetta:L185-L196</code>）</td>
+            <td><code>"ContractFormation"</code>（<code>event-qualification-func.rosetta:L148-L161</code>）</td>
+          </tr>
+          <tr>
+            <td><code>after[0] -> state -> positionState</code></td>
+            <td><code>"Executed"</code>（L308）</td>
+            <td><code>"Formed"</code>（L311）</td>
+          </tr>
+          <tr>
+            <td><code>trade -> tradeLot</code> / <code>contractDetails</code></td>
+            <td><code>ExecutionInstruction -> priceQuantity</code> が <code>tradeLot[0]</code> に格納される</td>
+            <td><code>legalAgreement</code> 指定時のみ <code>trade -> contractDetails -> documentation</code> に重複排除（<code>distinct</code>）で追加される</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout">
+        <div class="callout-title">🔍 一次ソースの細部：<code>Create_TradeState</code> での <code>contractFormation</code> 呼び出し条件と <code>Qualify_ContractFormation</code></div>
+        <p style="margin-bottom: 0;">
+          1. <strong>1ステップ合成時の分類結果</strong>：<code>Qualify_ContractFormation</code>（<code>event-qualification-func.rosetta:L157-L161</code>）は <code>(execution, contractFormation) only exists</code>（および <code>transfer</code> 付き）を <strong><code>ContractFormation</code></strong> として判定します。一方 <code>Qualify_Execution</code>（<code>L194-L196</code>）は <code>execution only exists</code>（または <code>execution + transfer</code>）のみを真とするため、約定と契約成立を1イベントにまとめた場合の <code>eventQualifier</code> は <code>"ContractFormation"</code> になります。<br />
+          2. <strong><code>primitiveInstruction</code> 省略による契約成立</strong>：<code>Create_TradeState</code>（<code>event-common-func.rosetta:L2190-L2196</code>）は <code>if primitiveInstruction exists and primitiveInstruction -> contractFormation is absent then partyChange else Create_ContractFormation(...)</code> と実装されています。そのため <code>contract-formation-fx-forward-func-input.json</code> のように <code>before</code> のみを渡し <code>primitiveInstruction</code> 自体を省略（かつ <code>intent = ContractFormation</code>）した場合でも、<code>Create_ContractFormation</code> が実行されて <code>positionState = Formed</code> に遷移し、<code>Qualify_ContractFormation</code> の5番目の分岐（<code>L161</code>）で真と判定されます。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 3: QuantityChange -->
+    <section>
+      <h2>3. 増額・一部解約・全解約（<code>QuantityChangeInstruction</code> と FX <code>PriceQuantity</code> の挙動）</h2>
+      <p>
+        約定・契約成立後、実需の変更やリスク調整に伴って取引の想定元本を増減させたり、満期前に全額を早期解約（Unwind）したりするイベントは、すべて <strong><code>QuantityChangeInstruction</code></strong>（<code>event-common-type.rosetta:L165-L168</code>）で表現します。
+      </p>
+
+      <h3>3-1. <code>QuantityChangeInstruction</code> の構造と 3つの <code>direction</code></h3>
+      <div class="code-header">
+        <span>event-common-type.rosetta (L165-L168) &amp; base-math-enum.rosetta (L124-L127)</span>
+      </div>
+      <pre><code><span class="kw">type</span> <span class="ty">QuantityChangeInstruction</span>:
+    change <span class="ty">PriceQuantity</span> (1..*)           <span class="cm">// 変更後の数量・価格（値は常に正の数）</span>
+    direction <span class="ty">QuantityChangeDirectionEnum</span> (1..1) <span class="cm">// Increase | Decrease | Replace</span>
+    lotIdentifier <span class="ty">Identifier</span> (0..*)       <span class="cm">// 対象 TradeLot の識別子（複数ロット時の減額/置換では必須）</span>
+
+<span class="kw">enum</span> <span class="ty">QuantityChangeDirectionEnum</span>:
+    Increase <span class="cm">// 指定数量を加算（または新規 TradeLot を追加）</span>
+    Decrease <span class="cm">// 指定数量を既存 TradeLot から減算</span>
+    Replace  <span class="cm">// 既存 TradeLot の数量を指定値で上書き置換（0.0 で全解約）</span></code></pre>
+
+      <p>
+        ここで押さえるべき基本ルールは、<strong><code>change -> quantity -> value</code> は常に非負（0以上）で指定し、増やすか減らすか上書きするかは <code>direction</code> で表現する</strong>という点です（<code>NonNegativeQuantitySchedule</code> 型による型制約とも整合しています）。
+      </p>
+
+      <h3>3-2. 増額・一部解約・全解約の <code>Create_QuantityChange</code> 動作パターン</h3>
+      <p>
+        <code>Create_QuantityChange</code>（<code>event-common-func.rosetta:L964-L1020</code>）の内部処理は、増額・減額・置換に共通する<strong>2段階の特定ロジック</strong>で構成されています。
+      </p>
+      <ol>
+        <li><strong>第1段階（対象 <code>TradeLot</code> の特定 — 全パターン共通）</strong>：まず <code>FilterTradeLot(trade -> tradeLot, instruction -> lotIdentifier)</code>（<code>L975-L980</code>）により、<strong><code>lotIdentifier</code> が一致する既存 <code>TradeLot</code></strong> を探します（未一致かつ単一ロット取引なら唯一の <code>tradeLot</code> を取得）。ここで <code>direction = Increase</code> かつ <code>tradeLotExists = False</code> の場合だけ <code>AddTradeLot</code> で新規ロットを追加し、それ以外（既存ロットへの増額・すべての減額・置換）は特定した既存ロットを更新対象とします。</li>
+        <li><strong>第2段階（対象 <code>TradeLot</code> 内の <code>PriceQuantity</code> 更新 — 単位一致）</strong>：第1段階で特定した <code>tradeLot</code> に対し、<code>UpdateAmountForEachMatchingQuantity</code>（<code>product-common-settlement-func.rosetta:L8-L38, L111-L147</code>）が<strong>単位（通貨等）が一致（<code>UnitEquals</code>）する <code>quantity</code></strong> を探し、<code>UpdateAmount</code>（<code>base-math-func.rosetta:L124-L136</code>）で加算（<code>oldAmount + changeAmount</code>）・減算（<code>oldAmount &minus; changeAmount</code>）・置換（<code>changeAmount</code>）を行った上で、<code>ReplaceTradeLot</code> で元の <code>tradeLot</code> を差し替えます。</li>
+      </ol>
+      <p>
+        この2段階を踏まえると、<code>TradeLot</code> と <code>state -> positionState</code> の変化は以下の4パターンに整理できます。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 22%;">実務イベント</th>
+            <th style="width: 28%;"><code>QuantityChangeInstruction</code> の設定</th>
+            <th style="width: 26%;"><code>Create_QuantityChange</code> の内部動作</th>
+            <th style="width: 24%;"><code>after</code> の <code>TradeLot</code> / <code>state</code></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>① 増額（新ロット追加）</strong><br />Increase (New Lot)<br /><span class="cite-badge">increase-equity-swap-func-input.json</span></td>
+            <td><code>direction: Increase</code><br /><code>lotIdentifier: ["LOT-2"]</code>（既存 <code>tradeLot</code> に存在しないID）<br /><code>change</code>: 追加分の完全な <code>PriceQuantity</code>（別レート設定可）</td>
+            <td>第1段階で <code>tradeLotExists = False</code>（L975）となるため第2段階は通らず、<code>AddTradeLot</code>（L993）で既存ロットを残したまま末尾に新規追加。</td>
+            <td><code>tradeLot</code> が 1件 → <strong>2件</strong>に増加。<br />元の <code>LOT-1</code>（旧レート）と <code>LOT-2</code>（新レート）を並存保持。</td>
+          </tr>
+          <tr>
+            <td><strong>② 増額（既存ロット加算）</strong><br />Increase (Existing Lot)<br /><span class="cite-badge">increase-equity-swap-existing-trade-lot-func-input.json</span></td>
+            <td><code>direction: Increase</code><br /><code>lotIdentifier</code>: 既存ロットと一致するID（または単一ロットで一致）<br /><code>change</code>: 加算する数量</td>
+            <td>第1段階で <code>lotIdentifier</code> 一致の既存ロットを特定（<code>tradeLotExists = True</code>）。第2段階で単位一致する <code>quantity -> value</code> に <code>oldAmount + changeAmount</code> を加算し <code>ReplaceTradeLot</code>（L1000）。</td>
+            <td><code>tradeLot</code> 件数は変わらず、対象ロットの <code>quantity -> value</code> が増加。</td>
+          </tr>
+          <tr>
+            <td><strong>③ 一部解約</strong><br />Partial Termination<br /><span class="cite-badge">partial-termination-vanilla-swap-func-input.json</span></td>
+            <td><code>direction: Decrease</code>（減額幅）または <code>Replace</code>（残存額）<br /><code>lotIdentifier</code>: 複数ロット時は対象IDを指定（単一ロット時は省略可）<br />＋ 解約金がある場合は <code>transfer</code> に <code>UnscheduledTransfer</code>（<code>transferType: PartialTermination</code>）を併記</td>
+            <td>第1段階で <code>lotIdentifier</code> 一致（または単一）の既存ロットを特定。第2段階で単位一致する <code>quantity -> value</code> を減算（<code>oldAmount &minus; changeAmount</code>）または置換（<code>changeAmount</code>）し <code>ReplaceTradeLot</code>。更新後残高 &gt; 0 のため <code>positionState</code> は <code>Closed</code> にしない。</td>
+            <td>残存数量 &gt; 0、<code>closedState</code> は空。<br />解約金は <code>transferHistory</code> に追記。</td>
+          </tr>
+          <tr>
+            <td><strong>④ 全解約（早期解約）</strong><br />Full Termination<br /><span class="cite-badge">full-termination-vanilla-swap-func-output.json</span></td>
+            <td><code>direction: Decrease</code>（残高全額）または <code>Replace</code>（<code>value: 0.0</code>）<br /><code>lotIdentifier</code>: 複数ロット時は対象IDを指定（単一ロット時は省略可）<br />＋ 解約金があれば <code>transfer</code>（<code>transferType: Termination</code>）を併記</td>
+            <td>第1段階で既存ロットを特定し、第2段階で単位一致する <code>quantity -> value</code> を減算（<code>oldAmount &minus; changeAmount = 0</code>）または <code>0.0</code> へ置換して <code>ReplaceTradeLot</code> で書き換える。その結果 <code>newTradeLots -> priceQuantity -> quantity -> value all = 0</code>（L1018）が成立して <code>positionState = Closed</code> となり、後続の <code>Create_TradeState</code>（L2244-L2250）が <code>closedState = Terminated</code> を付与。</td>
+            <td>全数量が <code>0</code>。<br /><code>state -> positionState = Closed</code>、<br /><code>state -> closedState -> state = Terminated</code>。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>3-3. FX 2通貨取引（<code>USD/JPY</code>・<code>EUR/USD</code>）での一部解約 JSON 例と <code>derivedQuantity</code> の注意点</h3>
+      <p>
+        例えば <code>EUR 10,000,000</code>（対価 <code>USD 9,175,000</code>、約定レート <code>0.9175 USD/EUR</code>）の FX Forward を <code>EUR 4,000,000</code> 分だけ一部解約し、解約清算金（Unwinding Fee）として <code>Party1</code> が <code>Party2</code> へ <code>USD 12,000</code> を支払う場合、<code>PrimitiveInstruction</code> は以下のように構成します。
+      </p>
+
+      <div class="code-header">
+        <span>FX Forward 一部解約（EUR 10M → EUR 6M、解約金 USD 12,000 付）の PrimitiveInstruction 構造例</span>
+      </div>
+      <pre><code>{
+  "primitiveInstruction": {
+    "quantityChange": {
+      "change": [ {
+        "quantity": {
+          "value": 4000000,
+          "unit": { "currency": { "@data": "EUR" } }
+        }
+      } ],
+      "direction": "Decrease"
+    },
+    "transfer": {
+      "transferState": [ {
+        "transfer": {
+          "@type": "cdm.event.common.UnscheduledTransfer",
+          "quantity": {
+            "value": 12000.0,
+            "unit": { "currency": { "@data": "USD" } }
+          },
+          "settlementDate": {
+            "adjustedDate": { "@data": "2026-12-02" }
+          },
+          "payerReceiver": {
+            "payerPartyReference":   { "@ref:external": "party1" },
+            "receiverPartyReference":{ "@ref:external": "party2" }
+          },
+          "transferType": "PartialTermination"
+        }
+      } ]
+    }
+  }
+}</code></pre>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">⚠️ FX マッピング・実装レビュー上の重要注意点：<code>derivedQuantity</code> は自動更新されない</div>
+        <p style="margin-bottom: 0;">
+          Lesson 0003 で確認したとおり、CDM の FX 取引では基準通貨数量が <code>PriceQuantity -> quantity</code>（例：<code>EUR 10,000,000</code>）に入り、対価通貨金額が <code>PriceQuantity -> price -> derivedQuantity</code>（例：<code>USD 9,175,000</code>）に格納されます。<br />
+          ところが、<code>Create_QuantityChange</code> が内部で呼び出す <code>UpdateAmountForEachMatchingQuantity</code>（<code>product-common-settlement-func.rosetta:L8-L38, L58-L147</code>）は、<code>price -> value</code> と <code>quantity -> value</code> のみを更新し、<strong><code>price -> derivedQuantity</code> の再計算を行いません</strong>（<code>L107-L109</code> で <code>updatedPrice</code> の <code>value</code> と <code>datedValue</code> しか更新しないため）。<br />
+          そのままでは更新後に <code>quantity = EUR 6,000,000</code> なのに <code>derivedQuantity = USD 9,175,000</code> のまま残り、三角整合性（<code>derivedQuantity = quantity &times; exchangeRate</code>）が崩れます。FX の実務システムで CDM 関数を利用・データマッピングする際は、<code>QuantityChange</code> 適用後に <code>derivedQuantity</code> を <code>6,000,000 &times; 0.9175 = 5,505,000 USD</code>（全解約時は <code>0 USD</code>）へ整合更新する後処理、または <code>derivedQuantity</code> の再計算検証を必ず設計に組み込んでください。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 4: Split & PartyChange -->
+    <section>
+      <h2>4. 更改・配分・清算（<code>SplitInstruction</code> + <code>PartyChangeInstruction</code>）</h2>
+      <p>
+        デリバティブ取引では、契約の途中で相手方（Counterparty）が入れ替わるイベントが頻繁に発生します。代表的なものが、第三者への契約譲渡である<strong>更改（Novation）</strong>、運用会社がブロック約定を複数ファンドへ振り分ける<strong>配分（Allocation）</strong>、および相対取引を清算機関（CCP：LCH ForexClear や JSCC 等）へ持ち込む<strong>清算（Clearing）</strong>です。
+      </p>
+
+      <h3>4-1. なぜ <code>Split</code> が先に必要なのか？ <code>Create_PartyChange</code> の動作仕様</h3>
+      <p>
+        CDM では、相手方が変わると「法的に別の新しい取引（新しい <code>tradeIdentifier</code> を持つ取引）」が成立したとみなします。しかし、既存の取引を単純に上書きしてしまうと「元の相手方との契約が消滅（または減額）した」という監査証跡（Lineage）が失われます。<br />
+        そのため CDM では、<strong>① まず <code>SplitInstruction</code> で元の取引を必要な枝数（<i>N</i> 本）に複製し、② <code>split -> breakdown</code> の各枝に対して <code>partyChange</code>（新取引の作成）と <code>quantityChange</code>（元取引の残高0閉鎖または減額）を個別に適用する</strong>という正規設計を採ります。
+      </p>
+
+      <div class="code-header">
+        <span>event-common-type.rosetta (L188-L196) &amp; event-common-func.rosetta (L897-L957 要約)</span>
+      </div>
+      <pre><code><span class="kw">type</span> <span class="ty">SplitInstruction</span>:
+    breakdown <span class="ty">PrimitiveInstruction</span> (1..*) <span class="cm">// N個の要素 → N件の after TradeState を生成</span>
+
+<span class="kw">type</span> <span class="ty">PartyChangeInstruction</span>:
+    counterparty   <span class="ty">Counterparty</span> (1..1)    <span class="cm">// 新たに参入する相手方と置換対象ロール（Party1 or Party2）</span>
+    ancillaryParty <span class="ty">AncillaryParty</span> (0..1)  <span class="cm">// 元の執行当事者等を残す場合の補助当事者</span>
+    partyRole      <span class="ty">PartyRole</span> (0..1)       <span class="cm">// 追加する役割（例：ClearingOrganization）</span>
+    tradeId        <span class="ty">TradeIdentifier</span> (1..*) <span class="cm">// 新取引に付与する新しい取引識別子（必須）</span>
+
+<span class="kw">func</span> Create_PartyChange:
+    ...
+    <span class="kw">set</span> newTrade: originalTrade
+    <span class="kw">set</span> newTrade -> trade -> counterparty: [counterparty1, counterparty2] <span class="cm">// 指定ロール側のみ置換</span>
+    <span class="kw">set</span> newTrade -> trade -> party: ReplaceParty(originalTrade -> trade -> party, partyToRemove, counterparty -> partyReference)
+    <span class="kw">set</span> newTrade -> trade -> tradeIdentifier: tradeId                     <span class="cm">// 取引IDを新IDへ置換</span>
+    <span class="kw">add</span> newTrade -> trade -> ancillaryParty: ancillaryParty
+    <span class="kw">add</span> newTrade -> trade -> partyRole: partyRole
+    <span class="kw">set</span> newTrade -> trade -> contractDetails -> documentation:
+        originalTrade -> trade -> contractDetails -> documentation
+            <span class="kw">extract</span> Create_AgreementPartyChange(counterparty, partyRole, item)
+    <span class="kw">set</span> newTrade -> transferHistory: EmptyTransferHistory()               <span class="cm">// ★過去の決済履歴は空にクリア</span></code></pre>
+
+      <p>
+        <code>Create_PartyChange</code>（<code>L897-L957</code>）には実務上重要な3つの特徴があります。
+      </p>
+      <ol>
+        <li><strong>退出当事者の自動特定</strong>：<code>PartyChangeInstruction -> counterparty</code> には「新しく入る当事者（Step-in Party）」と「どのロール（<code>Party1</code> または <code>Party2</code>）を置き換えるか」だけを指定します。退出する当事者（<code>partyToRemove</code>）は <code>ExtractCounterpartyByRole</code> で自動特定されて <code>trade -> party</code> から差し替えられます。</li>
+        <li><strong><code>tradeId (1..*)</code> の必須指定</strong>：相手方が変わった取引は別契約となるため、新しい UTI 等の取引識別子の指定が必須です。</li>
+        <li><strong><code>transferHistory</code> の無条件クリア（<code>EmptyTransferHistory()</code>, L956-L957）</strong>：<code>Create_PartyChange</code> は <code>quantity</code> を一切変更せず、<code>transferStatus</code>（<code>Settled</code> / <code>Pending</code> 等）や決済日を区別せずに新取引側の <code>transferHistory</code> をすべて空にします。各 <code>Transfer</code>（<code>TransferBase -> payerReceiver</code>）には具体的な旧当事者への参照が埋め込まれているため、将来の未決済指図であっても新相手方へそのまま引き継げないためです（旧履歴は <code>Split</code> で残る元取引側にそのまま保持されます）。新相手方との更改手数料や再発行する決済指図がある場合は、同一 <code>PrimitiveInstruction</code> の順序 6（<code>transfer</code>）に新当事者宛の <code>TransferState</code> を指定してクリア後に追記します。</li>
+      </ol>
+
+      <h3>4-2. 4つの横断イベントにおける <code>Split</code> + <code>PartyChange</code> 構成の比較</h3>
+      <p>
+        同じ <code>Split</code> + <code>PartyChange</code> + <code>QuantityChange</code> の組み合わせでも、<code>breakdown</code> の枝数・元取引の扱い・<code>intent</code> の指定によって、4つの異なる業務イベントを表現します。いずれも一次ソースの検証済み JSON と <code>event-qualification-func.rosetta</code> で裏付けられています。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 19%;">業務イベント<br />（<code>Qualify_*</code>）</th>
+            <th style="width: 14%;">必須 <code>intent</code></th>
+            <th style="width: 37%;"><code>split -> breakdown</code> の構成</th>
+            <th style="width: 30%;"><code>after</code> 結果と Qualification 条件</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>① 全額更改</strong><br />Full Novation<br /><span class="cite-badge">full-novation-func-input.json</span></td>
+            <td><code>Novation</code></td>
+            <td><strong>2分岐</strong>：<br />
+              ・枝1（新契約）：<code>partyChange</code>（新当事者＋新UTI）<br />
+              ・枝2（元契約）：<code>quantityChange</code>（<code>value: 0.0, direction: Replace</code>）</td>
+            <td><strong>Open 1件 ＋ Closed 1件</strong><br /><code>Qualify_Novation</code>（L295-L312）：閉鎖の相手方は元と一致、有効の相手方・取引IDは元と不一致。</td>
+          </tr>
+          <tr>
+            <td><strong>② 一部更改</strong><br />Partial Novation<br /><span class="cite-badge">partial-novation-func-input.json</span></td>
+            <td><code>Novation</code></td>
+            <td><strong>2分岐</strong>（両方とも残高 &gt; 0）：<br />
+              ・枝1（更改分）：<code>partyChange</code> ＋ <code>quantityChange</code>（<code>Replace</code>：更改数量）<br />
+              ・枝2（残存分）：<code>quantityChange</code>（<code>Replace</code>：残存数量、相手方・ID維持）</td>
+            <td><strong>Open 2件 ＋ Closed 0件</strong><br /><code>Qualify_PartialNovation</code>（L490-L514）：閉鎖0件・有効2件。1件は相手方/ID変更、もう1件は元と同じ相手方/IDで <code>QuantityDecreased</code>。</td>
+          </tr>
+          <tr>
+            <td><strong>③ 清算（CCP）</strong><br />Clearing<br /><span class="cite-badge">clearing-func-input.json</span></td>
+            <td><code>Clearing</code></td>
+            <td><strong>3分岐</strong>（Alpha → Beta / Gamma ＋ Alpha閉鎖）：<br />
+              ・枝1（Beta：Party1 vs CCP）：<code>partyChange</code>（<code>role: Party2</code> を CCP に置換、Beta UTI）<br />
+              ・枝2（Gamma：CCP vs Party2）：<code>partyChange</code>（<code>role: Party1</code> を CCP に置換、Gamma UTI）<br />
+              ・枝3（元相対取引 Alpha）：<code>quantityChange</code>（<code>value: 0.0, direction: Replace</code>）</td>
+            <td><strong>Open 2件 ＋ Closed 1件</strong><br /><code>Qualify_ClearedTrade</code>（L116-L137）：有効2件ともに相手方・IDが元と異なり、かつ <strong><code>partyRole -> role contains ClearingOrganization</code></strong> が必須。</td>
+          </tr>
+          <tr>
+            <td><strong>④ 配分</strong><br />Allocation<br /><span class="cite-badge">allocation-func-input.json</span></td>
+            <td><code>Allocation</code></td>
+            <td><strong><i>N</i>+1 分岐</strong>（子口座 <i>N</i> 件 ＋ ブロック取引閉鎖）：<br />
+              ・枝1〜<i>N</i>（各ファンド）：<code>partyChange</code>（子ファンド＋子UTI）＋ <code>quantityChange</code>（<code>Replace</code>：配分額）<br />
+              ・枝<i>N</i>+1（元ブロック取引）：<code>quantityChange</code>（<code>value: 0.0, direction: Replace</code>）</td>
+            <td><strong>Open <i>N</i>件（&ge;1）＋ Closed 1件</strong><br /><code>Qualify_Allocation</code>（L53-L74）：閉鎖1件の相手方は元と一致、有効全件の相手方は元と不一致。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout">
+        <div class="callout-title">💡 FX 実務への接続：NDF 清算（Clearing）と <code>Qualify_OpenOfferClearedTrade</code></div>
+        <p style="margin-bottom: 0;">
+          為替デリバティブでは、主要通貨の <strong>NDF（Non-Deliverable Forward）</strong> が LCH ForexClear や JSCC 等の清算機関（CCP）で清算されます。通常の相対約定後の事後清算（Post-trade Clearing）は上記の3分岐 <code>Split</code> パターン（<code>Qualify_ClearedTrade</code>）で表現します。<br />
+          なお、取引所等で最初から CCP とのオープンオファー方式で2本の清算取引が同時約定するケース向けに、<code>Split</code> を使わず <code>instruction</code> 2件（各 <code>execution + contractFormation</code>）で構成する <code>Qualify_OpenOfferClearedTrade</code>（<code>event-qualification-func.rosetta:L396-L415</code>）も別途用意されています。
+        </p>
+      </div>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">⚠️ 一次ソースの実装ギャップ：更改・清算・配分でも <code>closedState -> state</code> は <code>Terminated</code> になる</div>
+        <p style="margin-bottom: 0;">
+          <code>ClosedStateEnum</code>（<code>event-common-enum.rosetta:L175-L182</code>）には <code>Allocated</code>・<code>Cancelled</code>・<code>Exercised</code>・<code>Expired</code>・<code>Matured</code>・<code>Novated</code>・<code>Terminated</code> の7値が定義されており、<code>Qualify_Novation</code> のコメント（<code>event-qualification-func.rosetta:L295</code>）にも「<code>(iv) the closedState of the contract is Novated</code>」と書かれています。<br />
+          しかし、実際の <code>Create_TradeState</code>（<code>event-common-func.rosetta:L2244-L2250</code>）は <code>positionState = Closed</code> になったすべての取引に対して固定で <strong><code>ClosedState { state: ClosedStateEnum -> Terminated, activityDate: empty }</code></strong> を出力します（コード上に <code>// TODO: set this property</code> の記載あり）。<br />
+          実際に検証済み出力 JSON（<code>full-novation-func-output.json:L1190-L1195</code>、<code>clearing-func-output.json:L1581-L1586</code>、<code>allocation-func-output.json:L1440-L1445</code>）でもすべて <code>closedState -> state: "Terminated"</code> となっており、<code>Qualify_Novation</code> / <code>Qualify_ClearedTrade</code> / <code>Qualify_Allocation</code> の実コード側も <code>FilterClosedTradeStates</code>（<code>state -> closedState exists</code> のみチェック）で判定しています。<strong>コメント文字列だけでなく実コードと期待値 JSON で確認する習慣</strong>が不可欠な典型例です。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 5: Event Qualification & Intent -->
+    <section>
+      <h2>5. <code>Qualify_*</code> 関数と <code>EventIntentEnum</code>（<code>intent</code>）の判定設計</h2>
+      <p>
+        Product Qualification（<code>product-qualification-func.rosetta</code>）と同様に、CDM のイベント分類も「イベント種別のラベルを手入力する」のではなく、<strong><code>BusinessEvent</code> の構造（含まれるプリミティブ、<code>before</code>/<code>after</code> の数量・相手方・閉鎖状態変化）と <code>intent</code> から <code>[qualification BusinessEvent]</code> 関数で自動判定</strong>します（<code>event-qualification-func.rosetta</code>）。
+      </p>
+
+      <h3>5-1. 横断イベントにおける <code>intent</code> 要否の厳密マトリクス</h3>
+      <p>
+        実務データマッピングやテストで最も誤りやすいのが <code>BusinessEvent -> intent</code> の設定です。一次ソース <code>event-qualification-func.rosetta</code> の実コードに基づき、主要横断イベントの <code>intent</code> 条件を一覧化します。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24%;">Qualification 関数（行番号）</th>
+            <th style="width: 22%;"><code>intent</code> の実コード条件</th>
+            <th style="width: 54%;">主な構造判定条件（<code>event-qualification-func.rosetta</code>）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>Qualify_Execution</code><br /><span class="cite-badge">L185-L196</span></td>
+            <td><strong><code>intent is absent</code>（未設定必須）</strong></td>
+            <td><code>primitiveInstruction</code> が <code>execution</code> のみ、または <code>(execution, transfer)</code> のみ。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_ContractFormation</code><br /><span class="cite-badge">L148-L161</span></td>
+            <td>原則不問（<code>primitiveInstruction</code> 省略時のみ <code>ContractFormation</code> 必須）</td>
+            <td><code>contractFormation</code> のみ、<code>contractFormation + transfer</code>、<code>execution + contractFormation</code>（<code>transfer</code> あり/なし）、または <code>primitiveInstruction is absent and intent = ContractFormation</code>。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_Increase</code><br /><span class="cite-badge">L241-L261</span></td>
+            <td><strong><code>intent is absent</code>（未設定必須）</strong></td>
+            <td><code>quantityChange</code> のみ（または <code>+ transfer</code>）、かつ <code>QuantityIncreased = True</code> または <code>before -> tradeLot count &lt; after -> tradeLot count</code>。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_PartialTermination</code><br /><span class="cite-badge">L516-L534</span></td>
+            <td><strong><code>intent is absent</code>（未設定必須）</strong></td>
+            <td><code>quantityChange</code> のみ（または <code>+ transfer</code>）、かつ <code>QuantityDecreased = True</code>（0より大きく減少）、かつ <code>after -> state -> closedState is absent</code>。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_Termination</code><br /><span class="cite-badge">L841-L860</span></td>
+            <td><strong><code>intent is absent</code>（未設定必須）</strong></td>
+            <td><code>quantityChange</code> のみ（または <code>+ transfer</code>）、かつ <code>QuantityDecreasedToZero = True</code>、かつ <code>closedState -> state all = Terminated</code>。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_Novation</code><br /><span class="cite-badge">L295-L312</span></td>
+            <td><strong><code>intent = Novation</code>（必須）</strong></td>
+            <td><code>split exists</code>、<code>closed = 1</code>、<code>open = 1</code>、閉鎖の相手方＝元、有効の相手方・ID≠元。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_PartialNovation</code><br /><span class="cite-badge">L490-L514</span></td>
+            <td><strong><code>intent = Novation</code>（必須）</strong></td>
+            <td><code>split exists</code>、<code>closed = 0</code>、<code>open = 2</code>（1件は相手方/ID変更、1件は元と同一相手方/IDで <code>QuantityDecreased</code>）。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_ClearedTrade</code><br /><span class="cite-badge">L116-L137</span></td>
+            <td><strong><code>intent = Clearing</code>（必須）</strong></td>
+            <td><code>split exists</code>、<code>closed = 1</code>、<code>open = 2</code>、有効2件の相手方・ID≠元、かつ <code>partyRole</code> に <code>ClearingOrganization</code> を含む。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_Allocation</code><br /><span class="cite-badge">L53-L74</span></td>
+            <td><strong><code>intent = Allocation</code>（必須）</strong></td>
+            <td><code>split exists</code>、<code>closed = 1</code>、<code>open &ge; 1</code>、閉鎖の相手方＝元、有効全件の相手方≠元。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_Renegotiation</code><br /><span class="cite-badge">L573-L590</span></td>
+            <td><code>intent is absent</code> または <code>ContractTermsAmendment</code></td>
+            <td>全 <code>instruction</code> が <code>termsChange</code> のみ（または <code>termsChange + quantityChange</code>）、全解約（残高0）ではなく、<code>closedState is absent</code>。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">⚠️ 実務レビューで多発する落とし穴：<code>EventIntentEnum -> Increase / Decrease</code> を入れると Qualification が失敗する</div>
+        <p style="margin-bottom: 0;">
+          <code>EventIntentEnum</code>（<code>event-common-enum.rosetta:L36, L38</code>）には <code>Increase</code> と <code>Decrease</code> が定義されており、<code>Qualify_Increase</code>（<code>L241</code>）や <code>Qualify_PartialTermination</code>（<code>L516</code>）の docstring にも「the intent is Increase when specified」と書かれています。<br />
+          しかし、<strong>現行の Rune DSL 実装コード（<code>L255</code>, <code>L530</code>, <code>L856</code>）はいずれも <code>businessEvent -> intent is absent</code> を必須条件としています</strong>。そのため、善意で <code>intent: "Increase"</code> や <code>intent: "Decrease"</code> を設定すると、<code>Qualify_Increase</code>・<code>Qualify_PartialTermination</code>・<code>Qualify_Termination</code> はすべて <code>False</code> を返し、<code>eventQualifier</code> が空（未分類）になってしまいます。一方で <code>Novation</code>・<code>Clearing</code>・<code>Allocation</code>・<code>OptionExercise</code> は <code>intent</code> の明示指定が必須です。この非対称性は、CDM イベントの設計・テスト時に必ず一次ソースのコード側で確認してください。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 6: Interactive Mapping Exercise -->
+    <section>
+      <h2>6. 実践演習①：FX ライフサイクル・マッピング設計演習</h2>
+      <p>
+        実務で発生する FX 取引のライフサイクル事象を、一次ソース（<code>event-common-type.rosetta</code>・<code>event-common-func.rosetta</code>・<code>event-qualification-func.rosetta</code>）に適合する CDM 命令・構造へマッピングしてください。
+      </p>
+
+      <div class="exercise-box">
+        <!-- Mapping 1 -->
+        <div class="mapping-item"
+          data-answer="execution と contractFormation を同一 PrimitiveInstruction に設定し、before は空（absent）にする"
+          data-explanation="<code>Instruction -> condition NewTrade</code>（<code>event-common-type.rosetta:L41-L43</code>）により <code>execution</code> がある場合は <code>before</code> を空にする必要があります。<code>Create_TradeState</code>（<code>event-common-func.rosetta:L2163-L2196</code>）が1番目に <code>execution</code>、5番目に <code>contractFormation</code> を適用し、<code>Qualify_ContractFormation</code>（<code>event-qualification-func.rosetta:L159</code>）で <code>ContractFormation</code> と判定されます。">
+          <div class="mapping-prompt">
+            演習 1：既存の ISDA Master Agreement（締結日 <code>2022-04-01</code>）配下で、銀行と顧客が USD/JPY FX Forward を新規約定し、即時に法的契約を成立（<code>positionState = Formed</code>）させたい。1つの <code>BusinessEvent</code> で表現する正規の命令構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="execution と contractFormation を同一 PrimitiveInstruction に設定し、before は空（absent）にする">execution と contractFormation を同一 PrimitiveInstruction に設定し、before は空（absent）にする</option>
+              <option value="before に空の TradeState を設定し、execution と contractFormation を split -> breakdown の2枝に分ける">before に空の TradeState を設定し、execution と contractFormation を split -> breakdown の2枝に分ける</option>
+              <option value="execution のみを設定し、legalAgreement を ExecutionInstruction -> collateral に格納する">execution のみを設定し、legalAgreement を ExecutionInstruction -> collateral に格納する</option>
+              <option value="contractFormation のみを設定し、before を空にして intent に Execution を指定する">contractFormation のみを設定し、before を空にして intent に Execution を指定する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 2 -->
+        <div class="mapping-item"
+          data-answer="quantityChange（direction: Decrease, EUR 3,000,000）＋ transfer（UnscheduledTransfer, PartialTermination）、intent は未設定"
+          data-explanation="<code>QuantityChangeInstruction</code> の数量は常に正の値（<code>3,000,000</code>）とし <code>direction: Decrease</code> で減額を指定します。解約清算金は <code>transfer</code>（<code>UnscheduledTransfer</code>、<code>transferType: PartialTermination</code>）を併記します。また <code>Qualify_PartialTermination</code>（<code>event-qualification-func.rosetta:L530</code>）は <code>businessEvent -> intent is absent</code> を要求するため <code>intent</code> は未設定にします。">
+          <div class="mapping-prompt">
+            演習 2：残高 <code>EUR 10,000,000</code> の FX Forward を <code>EUR 3,000,000</code> だけ一部解約（残高 <code>EUR 7,000,000</code>）し、解約清算金 <code>USD 8,500</code> を授受する。<code>Qualify_PartialTermination</code> を真にする正規の構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="quantityChange（direction: Decrease, EUR -3,000,000）＋ intent: Decrease">quantityChange（direction: Decrease, EUR -3,000,000）＋ intent: Decrease</option>
+              <option value="quantityChange（direction: Decrease, EUR 3,000,000）＋ transfer（UnscheduledTransfer, PartialTermination）、intent は未設定">quantityChange（direction: Decrease, EUR 3,000,000）＋ transfer（UnscheduledTransfer, PartialTermination）、intent は未設定</option>
+              <option value="quantityChange（direction: Replace, EUR 7,000,000）＋ intent: Decrease ＋ termsChange">quantityChange（direction: Replace, EUR 7,000,000）＋ intent: Decrease ＋ termsChange</option>
+              <option value="split -> breakdown に減額分と残存分の2枝を作成し、intent に Decrease を設定する">split -> breakdown に減額分と残存分の2枝を作成し、intent に Decrease を設定する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 3 -->
+        <div class="mapping-item"
+          data-answer="intent: Novation とし、split -> breakdown に2枝（枝1: partyChange + Replace 4M、枝2: Replace 6M）を構成する"
+          data-explanation="一部更改（<code>Qualify_PartialNovation</code>、<code>event-qualification-func.rosetta:L490-L514</code>）では <code>intent = Novation</code> と <code>split</code> が必須で、<code>after</code> に閉鎖0件・有効2件を生成します。枝1は <code>partyChange</code>（新相手方＋新UTI）と <code>quantityChange(Replace, 4M)</code>、枝2は元相手方・元IDのまま <code>quantityChange(Replace, 6M)</code> とします。">
+          <div class="mapping-prompt">
+            演習 3：銀行Aと銀行Bの USD/JPY NDF（想定元本 <code>USD 10,000,000</code>）のうち、<code>USD 4,000,000</code> のみを銀行Cへ一部更改（Partial Novation）し、残り <code>USD 6,000,000</code> は銀行A・B間で継続する。正規の命令構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="intent: Novation とし、同一 PrimitiveInstruction に split と partyChange を並列配置する">intent: Novation とし、同一 PrimitiveInstruction に split と partyChange を並列配置する</option>
+              <option value="intent: Novation とし、split -> breakdown に3枝（4M新契約・6M残存契約・0M元取引閉鎖）を構成する">intent: Novation とし、split -> breakdown に3枝（4M新契約・6M残存契約・0M元取引閉鎖）を構成する</option>
+              <option value="intent: Novation とし、split -> breakdown に2枝（枝1: partyChange + Replace 4M、枝2: Replace 6M）を構成する">intent: Novation とし、split -> breakdown に2枝（枝1: partyChange + Replace 4M、枝2: Replace 6M）を構成する</option>
+              <option value="intent は未設定とし、before 取引に partyChange と quantityChange(Decrease 4M) を直接適用する">intent は未設定とし、before 取引に partyChange と quantityChange(Decrease 4M) を直接適用する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 4 -->
+        <div class="mapping-item"
+          data-answer="intent: Clearing とし、split -> breakdown の3枝（Beta: Party2→CCP、Gamma: Party1→CCP、Alpha: Replace 0.0）＋ ClearingOrganization ロール"
+          data-explanation="事後清算（<code>Qualify_ClearedTrade</code>、<code>event-qualification-func.rosetta:L116-L137</code>）では <code>intent = Clearing</code>、<code>split</code> による3分岐（有効2件：Beta / Gamma ＋ 閉鎖1件：元の相対 Alpha）、および有効2件の <code>trade -> partyRole -> role</code> に <code>ClearingOrganization</code> が含まれることが必須条件です。">
+          <div class="mapping-prompt">
+            演習 4：銀行A（<code>Party1</code>）と銀行B（<code>Party2</code>）が相対約定した USD/KRW NDF を、清算機関 CCP へ持ち込んで清算（Alpha 閉鎖、Beta＝A対CCP、Gamma＝CCP対B）する。<code>Qualify_ClearedTrade</code> を満たす構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="intent: Clearing とし、split -> breakdown の2枝（Beta と Gamma のみ）で元取引 Alpha は出力しない">intent: Clearing とし、split -> breakdown の2枝（Beta と Gamma のみ）で元取引 Alpha は出力しない</option>
+              <option value="intent: Novation とし、split -> breakdown の3枝（Beta・Gamma・Alpha 0.0）を構成する">intent: Novation とし、split -> breakdown の3枝（Beta・Gamma・Alpha 0.0）を構成する</option>
+              <option value="intent: Clearing とし、split -> breakdown の3枝（Beta: Party2→CCP、Gamma: Party1→CCP、Alpha: Replace 0.0）＋ ClearingOrganization ロール">intent: Clearing とし、split -> breakdown の3枝（Beta: Party2→CCP、Gamma: Party1→CCP、Alpha: Replace 0.0）＋ ClearingOrganization ロール</option>
+              <option value="intent: Clearing とし、termsChange で CCP を ancillaryParty に追加するだけで完結させる">intent: Clearing とし、termsChange で CCP を ancillaryParty に追加するだけで完結させる</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 5 -->
+        <div class="mapping-item"
+          data-answer="direction: Increase とし、既存ロットに無い新しい lotIdentifier（例：LOT-2）と新約定レートの PriceQuantity を指定する"
+          data-explanation="<code>Create_QuantityChange</code>（<code>event-common-func.rosetta:L983-L999</code>）では <code>direction = Increase</code> かつ <code>tradeLotExists = False</code> のときに <code>AddTradeLot</code> が呼ばれ、既存の <code>LOT-1</code>（旧レート）を保ったまま新しい <code>TradeLot</code>（新レート）を追加できます。さらに <code>Qualify_Increase</code>（<code>event-qualification-func.rosetta:L261</code>）は <code>before -> tradeLot count &lt; after -> tradeLot count</code> で新ロット追加も増額として正しく判定します。">
+          <div class="mapping-prompt">
+            演習 5：当初約定レート <code>148.00 JPY/USD</code> の FX Forward（<code>LOT-1</code>）に対し、後日、別のレート <code>151.50 JPY/USD</code> で追加増額（Increase）を行い、当初ロットと追加ロットのレートを混ざずに別々で保持したい。<code>QuantityChangeInstruction</code> の適切な指定は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="direction: Increase とし、既存ロットと同一の lotIdentifier（LOT-1）を指定して数量とレートを加算する">direction: Increase とし、既存ロットと同一の lotIdentifier（LOT-1）を指定して数量とレートを加算する</option>
+              <option value="direction: Increase とし、既存ロットに無い新しい lotIdentifier（例：LOT-2）と新約定レートの PriceQuantity を指定する">direction: Increase とし、既存ロットに無い新しい lotIdentifier（例：LOT-2）と新約定レートの PriceQuantity を指定する</option>
+              <option value="direction: Replace とし、lotIdentifier は空にして加重平均レートへ手動上書きする">direction: Replace とし、lotIdentifier は空にして加重平均レートへ手動上書きする</option>
+              <option value="quantityChange ではなく termsChange を使って EconomicTerms -> payout を2個に増やす">quantityChange ではなく termsChange を使って EconomicTerms -> payout を2個に増やす</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 7: Retrieval Practice Quiz -->
+    <section>
+      <h2>7. 実践演習②：記憶定着4択クイズ（Retrieval Practice）</h2>
+      <p>
+        上の解説を見ずに、一次ソースの定義と実行順序を記憶から引き出して回答してください（選択肢をクリックすると即座にフィードバックが表示されます）。
+      </p>
+
+      <div class="quiz-container">
+        <!-- Q1: Correct = index 1 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>Instruction -> condition ExclusiveSplitPrimitive</code>（<code>event-common-type.rosetta:L37-L39</code>）により、<code>split</code> が存在するときは <code>split only exists</code> が必須となり、同一 <code>PrimitiveInstruction</code> 内に他プリミティブを併記できません。分割後の各枝に対する処理は <code>split -> breakdown</code> の内側に記述します。また <code>condition NewTrade</code>（<code>L41-L43</code>）により <code>execution</code> の存在と <code>before</code> の不在は同値です。">
+          <div class="quiz-q-title">
+            Q1. <code>Instruction</code> 型に定義された2つの制約（<code>condition ExclusiveSplitPrimitive</code> と <code>condition NewTrade</code>）に合致する説明はどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">分割命令と数量変更命令を同一命令内に並列記述し一括実行できる</button>
+            <button class="quiz-option-btn">分割命令は単独指定が必須で各分岐の処理はブレークダウンに書く</button>
+            <button class="quiz-option-btn">新規約定命令と既存取引状態の参照を同時に指定し更新を実行する</button>
+            <button class="quiz-option-btn">既存取引状態の参照を省いた場合は自動的に契約成立命令だけ動く</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q2: Correct = index 3 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="<code>Create_TradeState</code>（<code>event-common-func.rosetta:L2163-L2236</code>）では、①<code>execution</code> → ②<code>quantityChange</code> → ③<code>termsChange</code> → ④<code>partyChange</code> → ⑤<code>contractFormation</code> → ⑥<code>transfer</code> → ⑦<code>reset</code> → … の固定順序で各プリミティブが適用されます。">
+          <div class="quiz-q-title">
+            Q2. <code>Create_TradeState</code> 関数において、1つの <code>PrimitiveInstruction</code> 内の複数プリミティブが適用される正規の順序はどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">契約成立を先頭で処理してから約定と数量変更を順に適用していく</button>
+            <button class="quiz-option-btn">当事者変更を先頭で処理してから分割命令と約定を順番に適用する</button>
+            <button class="quiz-option-btn">資金移動を先頭で処理してから数量変更と契約成立を順に適用する</button>
+            <button class="quiz-option-btn">約定を先頭とし数量と条件と当事者変更の後に契約成立を適用する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q3: Correct = index 0 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>Qualify_Increase</code>（<code>L255</code>）、<code>Qualify_PartialTermination</code>（<code>L530</code>）、<code>Qualify_Termination</code>（<code>L856</code>）の現行 Rune DSL 実装では、いずれも <code>businessEvent -> intent is absent</code> が条件になっています。<code>EventIntentEnum -> Increase</code> や <code>Decrease</code> を設定すると判定は <code>False</code> になります。">
+          <div class="quiz-q-title">
+            Q3. 現行の一次ソース（<code>event-qualification-func.rosetta</code>）において、<code>Qualify_Increase</code>・<code>Qualify_PartialTermination</code>・<code>Qualify_Termination</code> における <code>BusinessEvent -> intent</code> の扱いはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">インテント属性は未設定が必須であり増額や減額指定では偽になる</button>
+            <button class="quiz-option-btn">インテント属性に増額や減額を必ず設定しないと真と判定されない</button>
+            <button class="quiz-option-btn">インテント属性に更改を設定すれば全解約も自動的に真と判定する</button>
+            <button class="quiz-option-btn">インテント属性の有無は判定結果に一切影響せず常に真を返却する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q4: Correct = index 2 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>Create_QuantityChange</code>（<code>event-common-func.rosetta:L974-L1006</code>）では、<code>instruction -> direction = Increase and tradeLotExists = False</code> のときに <code>AddTradeLot</code> で新しい <code>TradeLot</code> を追加し、それ以外（既存ロット一致の増額・減額・置換）では <code>UpdateAmountForEachMatchingQuantity</code> と <code>ReplaceTradeLot</code> で既存ロットを更新します。">
+          <div class="quiz-q-title">
+            Q4. <code>Create_QuantityChange</code> において、既存取引の <code>tradeLot</code> を上書きせず、新しい <code>TradeLot</code> として追加（<code>AddTradeLot</code>）される条件はどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">方向を置換にしロット識別子を空にすると新規取引ロットが増える</button>
+            <button class="quiz-option-btn">方向を減額にし負の数量を指定すると新規取引ロットが追加される</button>
+            <button class="quiz-option-btn">方向が増額かつ指定ロット識別子が既存に無ければ新規追加される</button>
+            <button class="quiz-option-btn">方向が増額であっても常に先頭の既存ロットへと数量が合算される</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q5: Correct = index 1 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>Create_PartyChange</code>（<code>event-common-func.rosetta:L933-L957</code>）は、指定ロールの <code>counterparty</code> と <code>party</code> を差し替え、<code>tradeIdentifier</code> を新しい <code>tradeId</code> へ置換し、<code>contractDetails -> documentation</code> を更新した上で、<code>EmptyTransferHistory()</code> により過去の <code>transferHistory</code> を空にクリアします。">
+          <div class="quiz-q-title">
+            Q5. <code>Create_PartyChange</code> 関数が新しい <code>TradeState</code> を生成する際の処理内容として一次ソースと一致するものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">元の取引識別子を維持したまま相手方参照のみ差し替えて返却する</button>
+            <button class="quiz-option-btn">新しい取引識別子へと置換し過去の決済履歴は空にクリアして返す</button>
+            <button class="quiz-option-btn">元の決済履歴をすべて複製して引き継ぎ相手方名だけを上書きする</button>
+            <button class="quiz-option-btn">相手方変更の直後に元取引の数量をゼロにして閉鎖状態へ自動更新</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q6: Correct = index 3 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="<code>Qualify_ClearedTrade</code>（<code>event-qualification-func.rosetta:L126-L137</code>）は <code>intent = Clearing</code>、<code>closedTradeStates count = 1</code>（元相対取引 Alpha）、<code>openTradeStates count = 2</code>（Beta / Gamma）、および有効2件ともに <code>partyRole -> role contains PartyRoleEnum -> ClearingOrganization</code> であることを要求します。なお <code>Create_TradeState:L2244-L2250</code> では全額更改でも閉鎖区分は <code>Terminated</code> となります。">
+          <div class="quiz-q-title">
+            Q6. <code>Split</code> を用いる更改（Novation）・一部更改（Partial Novation）・清算（Clearing）の <code>after</code> 状態および Qualification 条件として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">清算では閉鎖が２件で有効が１件となり清算機関ロールは不要です</button>
+            <button class="quiz-option-btn">一部更改では元取引が閉鎖され有効取引が１件だけ新規生成される</button>
+            <button class="quiz-option-btn">全額更改の閉鎖取引には必ず更改済みの閉鎖区分が自動設定される</button>
+            <button class="quiz-option-btn">清算は閉鎖１件と有効２件になり有効取引に清算機関ロールが要る</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer: Primary Source Recommendation & Agent Reminder -->
+    <footer class="lesson-footer">
+      <div class="callout">
+        <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>イベント基本型と制約（<code>BusinessEvent</code>・<code>Instruction</code>・<code>PrimitiveInstruction</code>・<code>ExecutionInstruction</code>・<code>ContractFormationInstruction</code>・<code>QuantityChangeInstruction</code>・<code>SplitInstruction</code>・<code>PartyChangeInstruction</code>・<code>State</code>・<code>ClosedState</code>）</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-common-type.rosetta</code>（L25-L69, L113-L127, L165-L242, L780-L785）および <code>event-workflow-type.rosetta</code>（L72-L85）
+          </li>
+          <li>
+            <strong>イベント列挙型（<code>EventIntentEnum</code>・<code>ClosedStateEnum</code>・<code>PositionStatusEnum</code>・<code>QuantityChangeDirectionEnum</code>）</strong>：<code>event-common-enum.rosetta</code>（L27-L50, L175-L182）、<code>event-position-enum.rosetta</code>（L4-L9）、<code>base-math-enum.rosetta</code>（L124-L127）
+          </li>
+          <li>
+            <strong>イベント実行関数（<code>Create_BusinessEvent</code>・<code>Create_TradeState</code>・<code>Create_Execution</code>・<code>Create_ContractFormation</code>・<code>Create_QuantityChange</code>・<code>Create_Split</code>・<code>Create_PartyChange</code>）</strong>：<code>event-common-func.rosetta</code>（L25-L80, L441-L496, L887-L1020, L2110-L2250）および <code>product-common-settlement-func.rosetta</code>（L8-L191）
+          </li>
+          <li>
+            <strong>イベント Qualification 関数（全35件）</strong>：<code>event-qualification-func.rosetta</code>（<code>Qualify_Allocation</code> L53、<code>Qualify_ClearedTrade</code> L116、<code>Qualify_ContractFormation</code> L148、<code>Qualify_Execution</code> L185、<code>Qualify_Increase</code> L241、<code>Qualify_Novation</code> L295、<code>Qualify_PartialNovation</code> L490、<code>Qualify_PartialTermination</code> L516、<code>Qualify_Termination</code> L841）
+          </li>
+          <li>
+            <strong>検証済み入出力 JSON テストデータ</strong>：<code>rosetta-source/src/main/resources/functions/business-event/</code> 配下の <code>execution/execution-fx-forward-func-*.json</code>、<code>contract-formation/contract-formation-fx-forward-func-*.json</code>、<code>quantity-change/</code>、<code>novation/</code>、<code>clearing/</code>、<code>allocation/</code>
+          </li>
+        </ul>
+      </div>
+
+      <div class="callout callout-mission">
+        <div class="callout-title">💬 講師（エージェント）への質問・次のステップ</div>
+        <p style="margin-bottom: 0;">
+          今回の内容（<code>Create_TradeState</code> の11段階実行順序、<code>QuantityChange</code> における新 <code>TradeLot</code> 追加と FX <code>derivedQuantity</code> の整合性、<code>Split + PartyChange</code> の分岐設計、<code>Qualify_*</code> 関数における <code>intent is absent</code> 仕様など）について疑問点や実務データのマッピング相談があれば、いつでもチャットで質問してください。<br />
+          理解が固まったら、次は <strong>Phase 4・Lesson 0010（FX Spot / Forward / Swap のライフサイクル：2通貨の物理受渡決済 <code>TransferInstruction</code> / <code>transferHistory</code>、期日延長 <code>Create_RollPrimitiveInstruction</code>、分割受渡 <code>Create_ShapingInstruction</code>、FX Swap の Near/Far レッグ決済状態管理）</strong> へ進みましょう。
+        </p>
+      </div>
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>

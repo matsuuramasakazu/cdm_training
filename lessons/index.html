@@ -135,6 +135,7 @@
         <a href="./0006-fx-vanilla-option-ndo-optionpayout.html">Lesson 0006</a>
         <a href="./0007-fx-asian-barrier-gap-options.html">Lesson 0007</a>
         <a href="./0008-synthetic-multi-forward-mapping.html">Lesson 0008</a>
+        <a href="./0009-lifecycle-foundation-and-cross-product-events.html">Lesson 0009</a>
         <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
         <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
       </div>
@@ -387,18 +388,18 @@
     <section class="phase-section">
       <h2>Phase 4: 為替取引のライフサイクルイベント詳細（Instruction &amp; PrimitiveInstruction）</h2>
       <div class="lesson-grid">
-        <div class="lesson-card upcoming">
+        <a class="lesson-card" href="./0009-lifecycle-foundation-and-cross-product-events.html">
           <div>
             <div class="card-header-row">
               <span class="card-num">LESSON 0009</span>
-              <span class="status-pill planned">予定</span>
+              <span class="status-pill ready">公開中</span>
             </div>
             <h3 class="card-title">ライフサイクルイベント共通基盤と横断イベント（約定・解約・Novation）</h3>
             <p class="card-desc">
               <code>Create_BusinessEvent</code> / <code>Create_TradeState</code>
-              のプリミティブ適用順序と、全商品共通の約定（<code>Execution</code> +
-              <code>ContractFormation</code>）、増額・一部/全解約（<code>QuantityChange</code>）、更改・分割（<code>Split</code> +
-              <code>PartyChange</code>）を追跡。
+              の11段階プリミティブ適用順序と、全商品共通の約定（<code>Execution</code> +
+              <code>ContractFormation</code>）、増額・一部/全解約（<code>QuantityChange</code>）、更改・配分・清算（<code>Split</code> +
+              <code>PartyChange</code>）および <code>Qualify_*</code> 関数を整理。
             </p>
           </div>
           <div class="card-tags">
@@ -407,7 +408,7 @@
             <code>QuantityChange</code>
             <code>Split / PartyChange</code>
           </div>
-        </div>
+        </a>
 
         <div class="lesson-card upcoming">
           <div>

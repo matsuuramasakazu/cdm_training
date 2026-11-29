@@ -258,6 +258,24 @@
           <td><span class="cite-badge">base-staticdata-identifier-type.rosetta:L28-L33</span><br /><span class="cite-badge">event-common-type.rosetta:L316-L318, L492-L497</span><br /><span class="cite-badge">event-workflow-type.rosetta:L80</span></td>
         </tr>
         <tr>
+          <td><strong>ライフサイクル実行基盤・プリミティブ命令</strong><br />PrimitiveInstruction &amp; Create_TradeState</td>
+          <td><code>PrimitiveInstruction</code><br /><code>Instruction -> condition ExclusiveSplitPrimitive / NewTrade</code><br /><code>Create_BusinessEvent</code> / <code>Create_TradeState</code></td>
+          <td><code>BusinessEvent</code> 配下の <code>Instruction</code> が持つ13種類の原子命令コンテナ。<code>condition ExclusiveSplitPrimitive</code> により <code>split</code> は単独指定が必須で、<code>condition NewTrade</code> により <code>execution</code> の存在と <code>before</code> の不在は同値。<code>Create_TradeState</code> は <code>execution</code> → <code>quantityChange</code> → <code>termsChange</code> → <code>partyChange</code> → <code>contractFormation</code> → <code>transfer</code> → <code>reset</code> → … の11段階固定順序で適用する。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L31-L58</span><br /><span class="cite-badge">event-common-func.rosetta:L2110-L2250</span></td>
+        </tr>
+        <tr>
+          <td><strong>増額・一部解約・全解約（数量変更）</strong><br />Increase / Partial Termination / Termination</td>
+          <td><code>QuantityChangeInstruction</code><br /><code>QuantityChangeDirectionEnum</code><br /><code>Create_QuantityChange</code></td>
+          <td>取引の想定元本増減・置換を行う命令。数量は常に正の値とし、<code>direction</code>（<code>Increase</code> / <code>Decrease</code> / <code>Replace</code>）で操作を指定する。<code>Increase</code> かつ未存在の <code>lotIdentifier</code> を指定すると新 <code>TradeLot</code> を追加（別約定レート保持可）。全残高が <code>0</code> になると <code>positionState = Closed</code>・<code>closedState = Terminated</code> へ遷移する。FX では <code>price -> derivedQuantity</code> が自動再計算されない点に注意。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L165-L168</span><br /><span class="cite-badge">event-common-func.rosetta:L964-L1020</span><br /><span class="cite-badge">product-common-settlement-func.rosetta:L8-L147</span></td>
+        </tr>
+        <tr>
+          <td><strong>更改・配分・清算（分割＋当事者変更）</strong><br />Novation / Allocation / Clearing</td>
+          <td><code>SplitInstruction</code> / <code>PartyChangeInstruction</code><br /><code>Create_Split</code> / <code>Create_PartyChange</code><br /><code>EventIntentEnum</code></td>
+          <td>取引の相手方が変わるイベント。元の取引履歴を保持するため、まず <code>SplitInstruction -> breakdown</code> で必要枝数へ複製し、新契約の枝に <code>partyChange</code>（新 <code>counterparty</code> と必須の新 <code>tradeId</code>。<code>transferHistory</code> は <code>EmptyTransferHistory()</code> でクリア）、元契約の枝に <code>quantityChange</code>（残高0閉鎖または一部更改時の減額）を適用する。<code>intent</code>（<code>Novation</code> / <code>Clearing</code> / <code>Allocation</code>）の明示指定が必要。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L188-L196</span><br /><span class="cite-badge">event-common-func.rosetta:L887-L957</span><br /><span class="cite-badge">event-qualification-func.rosetta:L53-L74, L116-L137, L295-L312, L490-L514</span></td>
+        </tr>
+        <tr>
           <td><strong>法的契約・担保規定</strong><br />Legal Agreement &amp; Collateral</td>
           <td><code>LegalAgreement</code><br /><code>Collateral</code><br /><code>EligibleCollateralCriteria</code></td>
           <td>ISDA Master Agreement や CSA（Credit Support Annex）等の契約文書、および適格担保条件・担保管理条件を表すモデル群。</td>

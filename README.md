@@ -17,8 +17,8 @@
   - **NDF / NDS（非受渡先渡・スワップ）**: `SettlementPayout` + `CashSettlementTerms`、`FxFixingDate`・`SettlementRateOption` による Fixing 観測と差金決済
   - **為替オプション（Vanilla Option / NDO）**: `OptionPayout`、`BuyerSeller` と `PayerReceiver` の関係、`ExerciseTerms`、`OptionStrike`
   - **エキゾチック・複合為替オプション**: アジアン（`AveragingFeature` / `AveragingStrikeFeature`）、バリア（`Barrier` / `TriggerEvent`）、ギャップオプション、シンセティック・マルチフォワード（複数 `OptionPayout`・`CalculationSchedule`・`packageReference`）
-- **ライフサイクルイベント（予定）**
-  - `PrimitiveInstruction`（約定、一部/全解約、Novation、物理受渡決済、Fixing Reset、オプション権利行使など）
+- **ライフサイクルイベント**
+  - `PrimitiveInstruction` と `Create_TradeState` の11段階実行順序、約定・契約成立（`Execution` + `ContractFormation`）、増額・一部/全解約（`QuantityChange`）、更改・配分・清算（`Split` + `PartyChange`）、および FX 個別イベント（物理受渡決済、Fixing Reset、オプション権利行使など）
 - **法的契約・担保管理（予定）**
   - ISDA Master Agreement / Credit Support Annex (CSA)、`LegalAgreement`、`EligibleCollateralCriteria`、`Collateral`
 
@@ -37,7 +37,8 @@
 │   ├── 0005-ndf-nds-cashsettlementterms-fixing.html
 │   ├── 0006-fx-vanilla-option-ndo-optionpayout.html
 │   ├── 0007-fx-asian-barrier-gap-options.html
-│   └── 0008-synthetic-multi-forward-mapping.html
+│   ├── 0008-synthetic-multi-forward-mapping.html
+│   └── 0009-lifecycle-foundation-and-cross-product-events.html
 ├── reference/                # 常時参照用リファレンスHTML
 │   ├── rosetta-reading-guide.html  # Rune DSL (.rosetta) 読解チートシート
 │   └── glossary.html               # 為替デリバティブ・CDM 対照用語集（検索フィルタ付き）
@@ -68,14 +69,23 @@
 | **Phase 3** | [`lessons/0006-fx-vanilla-option-ndo-optionpayout.html`](./lessons/0006-fx-vanilla-option-ndo-optionpayout.html) | 為替オプション① 基本構造（FX Vanilla Option / NDO） | 公開中 |
 | **Phase 3** | [`lessons/0007-fx-asian-barrier-gap-options.html`](./lessons/0007-fx-asian-barrier-gap-options.html) | 為替オプション② アジアン・バリア・ギャップ | 公開中 |
 | **Phase 3** | [`lessons/0008-synthetic-multi-forward-mapping.html`](./lessons/0008-synthetic-multi-forward-mapping.html) | シンセティック・マルチフォワードの複合マッピング設計 | 公開中 |
-| **Phase 4** | Lesson 0009 〜 0013 | 為替取引のライフサイクルイベント詳細（約定・解約・Novation・受渡・Fixing Reset・オプション行使） | 予定 |
+| **Phase 4** | [`lessons/0009-lifecycle-foundation-and-cross-product-events.html`](./lessons/0009-lifecycle-foundation-and-cross-product-events.html) | ライフサイクルイベント共通基盤と横断イベント（約定・解約・Novation・Clearing） | 公開中 |
+| **Phase 4** | Lesson 0010 〜 0013 | 為替個別ライフサイクルイベント詳細（物理受渡・Roll・Shaping・Fixing Reset・オプション行使） | 予定 |
 | **Phase 5** | Lesson 0014 | ISDA Master Agreement / CSA・適格担保・担保プロセス | 予定 |
 
 ---
 
-## 4. 免責事項 / Disclaimer
+## 4. ライセンスおよび免責事項 / License & Disclaimer
 
-本リポジトリおよび公開されているすべてのドキュメント・HTML教材・コード例は、個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成・作成された私的な資料であり、「現状有姿（AS IS）」で提供されます。
+### ライセンス（著作権の不主張） / License (CC0 1.0 Universal)
+
+本リポジトリ内のドキュメント・HTML教材・解説は AI エージェント（Google Gemini）を用いて生成されたものであるため、作成者はこれらに対する著作権を主張しません。法令上認められる最大限の範囲において、[**CC0 1.0 全世界（CC0 1.0 Universal / Public Domain Dedication）**](https://creativecommons.org/publicdomain/zero/1.0/deed.ja) のもとで公開します（詳細は [LICENSE](./LICENSE) を参照）。どなたでも複製、改変、再配布、商用・非商用を問わない利用を、許可やクレジット表示なしに自由に行うことができます。
+
+> ※ただし、教材内で引用・参照している FINOS Common Domain Model (CDM) の一次ソース（`.rosetta` 定義および検証済み JSON データ等）ならびに商標・規格名称に関する権利は、FINOS（Fintech Open Source Foundation）および各権利者に帰属します。
+
+### 免責事項 / Disclaimer
+
+本リポジトリおよび公開されているすべてのドキュメント・HTML教材・コード例は、個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成・作成された私的な資料であり、CC0 1.0 の規定に従い「現状有姿（AS IS）」で提供されます。
 
 1. **無保証（No Warranty）**: 記載内容にはAI生成に伴う誤りや解釈違い、古い仕様が含まれる可能性があります。作成者は記載内容の正確性、完全性、最新性、妥当性、特定の目的への適合性について、明示または黙示を問わずいかなる保証も行いません。実務等で FINOS Common Domain Model (CDM) を利用される際は、必ず公式リポジトリ（[finos/common-domain-model](https://github.com/finos/common-domain-model)）の一次ソースおよび公式仕様をご確認ください。
 2. **専門的助言の否定（Not Professional Advice）**: 本リポジトリの内容は、金融取引、投資、法務、会計、税務、システム設計その他の専門的な助言を提供するものではなく、また特定の企業・団体の公式見解を表すものでもありません。
@@ -83,4 +93,6 @@
 
 ---
 
-*The contents of this repository (including all HTML documents, markdown files, and code examples) are personal study materials generated using an AI agent (Google Gemini) and are provided "AS IS", without warranty of any kind, express or implied. The author makes no guarantees regarding the accuracy, completeness, or reliability of the information. Nothing in this repository constitutes financial, legal, investment, or other professional advice. In no event shall the author be liable for any claim, damages, or other liability arising from or in connection with the use of this repository.*
+*The original contents of this repository (including all HTML documents, markdown files, and code examples generated using Google Gemini) are dedicated to the public domain under [**CC0 1.0 Universal (CC0 1.0) Public Domain Dedication**](https://creativecommons.org/publicdomain/zero/1.0/). The author claims no copyright over these AI-generated materials. (Note: Quoted excerpts and schemas from the FINOS Common Domain Model remain subject to their respective licenses by FINOS and its contributors.)*
+
+*All materials are provided "AS IS", without warranty of any kind, express or implied. The author makes no guarantees regarding the accuracy, completeness, or reliability of the information. Nothing in this repository constitutes financial, legal, investment, or other professional advice. In no event shall the author be liable for any claim, damages, or other liability arising from or in connection with the use of this repository.*
