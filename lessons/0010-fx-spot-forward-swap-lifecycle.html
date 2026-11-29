@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lesson 0010: FX Spot / Forward / Swap のライフサイクル（物理受渡決済 Transfer / transferHistory、期日延長 Roll、分割受渡 Shaping、FX Swap Near/Far 決済状態管理）</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="./index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="./index.html">カリキュラム一覧</a>
+        <a href="./0009-lifecycle-foundation-and-cross-product-events.html">&larr; 前のレッスン (Lesson 0009)</a>
+        <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Phase 4 · Lesson 0010 · FX Spot / Forward / Swap Lifecycle Events</div>
+      <h1>FX Spot / Forward / Swap のライフサイクル（2通貨の物理受渡決済 <code>Transfer</code> /
+        <code>transferHistory</code>、FX Swap Near/Far 状態管理、期日延長 <code>Roll</code>、分割受渡 <code>Shaping</code>）
+      </h1>
+      <p class="lesson-subtitle">
+        Lesson 0009 で整理したライフサイクル共通基盤（<code>Create_BusinessEvent</code>・<code>Create_TradeState</code>）を土台に、物理受渡を伴う為替取引（FX Spot / Forward / Swap）固有のイベント設計を一次ソース（<code>event-common-type.rosetta</code>、<code>event-common-func.rosetta</code>、<code>event-qualification-func.rosetta</code>、<code>product-common-settlement-type.rosetta</code>）から検証します。2通貨同時受渡（PvP）の <code>ScheduledTransfer</code> 記録、FX Swap の Near/Far 段階的決済管理、期日延長（<code>Create_RollPrimitiveInstruction</code> / <code>TermsChange</code>）、および決済上限に伴う分割受渡（<code>Create_ShapingInstruction</code>）の正規マッピングと現行コード上の制約を習得します。
+      </p>
+    </header>
+
+    <div class="callout callout-mission">
+      <div class="callout-title">🎯 このレッスンの到達ゴール（Missionへの接続）</div>
+      <p style="margin-bottom: 0;">
+        ① 1つの <code>SettlementPayout</code> から生じる <strong>2通貨の物理受渡決済</strong> を <code>TransferInstruction</code> / <code>TransferState</code> / <code>ScheduledTransfer</code>（<code>transferType: Principal</code>、<code>payoutReference</code>、<code>PartyReferencePayerReceiver</code>）で正規表現でき、② <strong>FX Swap の Near レッグ決済完了後〜Far レッグ決済完了まで</strong> の <code>transferHistory</code>・<code>priceQuantity</code>・<code>positionState</code> 遷移を破綻なく設計でき、③ <strong>期日延長（Roll）</strong> と <strong>条件変更（Renegotiation）</strong>、および <strong>分割受渡（Shaping）</strong> の命令構造（<code>Split</code>・<code>TermsChange</code>・<code>packageReference</code>）と、現行 <code>Qualify_*</code> 関数および <code>Create_Transfer</code> における FX 固有の制約・ギャップを踏まえてデータレビューできるようになります。
+      </p>
+    </div>
+
+    <!-- Section 1: Physical Settlement Transfer Model -->
+    <section>
+      <h2>1. 2通貨物理受渡決済のモデル（<code>TransferInstruction</code>・<code>TransferState</code>・<code>transferHistory</code>）</h2>
+      <p>
+        <strong>金融実務の背景（Physical Settlement &amp; PvP）</strong>：FX Spot・FX Forward・FX Swap の満期（Value Date）には、契約で合意した <strong>2つの通貨の元本全額</strong> を当事者間で逆方向に交換します（例：Party1 が <code>GBP 10,000,000</code> を支払い、Party2 が <code>USD 14,800,000</code> を支払う）。為替実務では一方の通貨を支払った後に相手方が破綻して他方の通貨を受け取れない決済リスク（ヘルシュタット・リスク）を避けるため、CLS 等のインフラを通じた <strong>PvP（Payment versus Payment：資金同時決済）</strong> が広く用いられます。<br />
+        CDM では、契約条件側（<code>SettlementTerms</code>）に PvP や決済上限などのルールを持ち、実際に発生した個々の資金移動イベントを <strong><code>TransferInstruction</code> → <code>Create_Transfer</code> → <code>TradeState -> transferHistory</code></strong> の流れで記録します。
+      </p>
+
+      <h3>1-1. トップダウン型階層＆一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の各階層をクリックして、<code>.rosetta</code> 一次ソースの定義・制約と FX 物理受渡における役割を確認してください。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="transfer-instruction">
+            <span class="node-level">Layer 1 · Primitive &amp; Function</span>
+            <span class="node-name">TransferInstruction / Create_Transfer</span>
+            <span class="node-ja">決済命令と transferHistory への追記</span>
+          </button>
+          <div class="tree-arrow">↓ <code>transferState (0..*)</code></div>
+
+          <button class="tree-node-btn" data-node="transfer-state">
+            <span class="node-level">Layer 2 · Settlement Progress</span>
+            <span class="node-name">TransferState / TransferStatusEnum</span>
+            <span class="node-ja">Pending / Instructed / Settled / Netted</span>
+          </button>
+          <div class="tree-arrow">↓ <code>transfer (1..1)</code></div>
+
+          <button class="tree-node-btn" data-node="transfer-choice">
+            <span class="node-level">Layer 3 · Transfer Classification</span>
+            <span class="node-name">choice Transfer / ScheduledTransfer</span>
+            <span class="node-ja">Principal 区分と payoutReference</span>
+          </button>
+          <div class="tree-arrow">↓ <code>extends TransferBase &rarr; AssetFlowBase</code></div>
+
+          <button class="tree-node-btn" data-node="asset-flow-base">
+            <span class="node-level">Layer 4 · Cashflow Core</span>
+            <span class="node-name">TransferBase / AssetFlowBase</span>
+            <span class="node-ja">非負金額・Cash 資産・実体参照の支払受取</span>
+          </button>
+          <div class="tree-arrow">↔ <code>SettlementPayout -> settlementTerms</code></div>
+
+          <button class="tree-node-btn" data-node="settlement-base">
+            <span class="node-level">Layer 5 · Contract Rules</span>
+            <span class="node-name">SettlementBase / ShapingProvision</span>
+            <span class="node-ja">PvP・ネッティング・決済上限ルール</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">FX 実務・JSON の要点</button>
+          </div>
+
+          <!-- Node 1 -->
+          <div class="node-detail-card" data-node-content="transfer-instruction" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L162-L163) &amp; event-common-func.rosetta (L651-L672)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">TransferInstruction</span>:
+    transferState <span class="ty">TransferState</span> (0..*)
+
+<span class="kw">func</span> Create_Transfer:
+    <span class="kw">inputs</span>:
+        instruction <span class="ty">TransferInstruction</span> (1..1)
+        tradeState <span class="ty">TradeState</span> (1..1)
+    <span class="kw">output</span>:
+        transfer <span class="ty">TradeState</span> (1..1)
+
+    <span class="kw">set</span> transfer: tradeState
+
+    <span class="kw">add</span> transfer -> transferHistory:
+        instruction -> transferState
+
+    <span class="kw">set</span> transfer -> state -> positionState:
+        <span class="kw">if</span> tradeState -> state -> positionState = Executed
+                <span class="kw">and</span> Qualify_SecurityLending(tradeState -> trade -> product -> economicTerms)
+                <span class="kw">and</span> PayoutObligationFulfillmentFromTrade(transfer)
+        <span class="kw">then</span> Settled
+        <span class="kw">else</span> tradeState -> state -> positionState</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>Create_Transfer</code> は、入力された <code>TradeState</code> をそのまま複製し、<code>instruction -> transferState</code> を <code>transferHistory</code> 配列の末尾へ <code>add</code>（追記）します。
+              </p>
+              <ul>
+                <li><strong>不変な契約本体</strong>：<code>trade -> product</code> や <code>tradeLot -> priceQuantity</code> は一切書き換わりません（決済の事実を履歴として蓄積する設計）。</li>
+                <li><strong><code>positionState</code> の挙動</strong>：<code>Settled</code> へ自動遷移するのは証券貸借（<code>Qualify_SecurityLending</code>）のみです。FX 取引では <code>else</code> 分岐に入り、元の <code>positionState</code>（<code>Formed</code> や <code>Executed</code>）がそのまま引き継がれます。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 2 -->
+          <div class="node-detail-card" data-node-content="transfer-state" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L243-L247) &amp; event-common-enum.rosetta (L66-L71)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">TransferState</span>:
+    <span class="mt">[metadata key]</span>
+    <span class="mt">[rootType]</span>
+    transfer <span class="ty">Transfer</span> (1..1)
+    transferStatus <span class="ty">TransferStatusEnum</span> (0..1)
+
+<span class="kw">enum</span> <span class="ty">TransferStatusEnum</span>:
+    Disputed   <span class="cm">&lt;"The transfer is disputed."&gt;</span>
+    Instructed <span class="cm">&lt;"The transfer has been instructed."&gt;</span>
+    Pending    <span class="cm">&lt;"The transfer is pending instruction."&gt;</span>
+    Settled    <span class="cm">&lt;"The transfer has been settled."&gt;</span>
+    Netted     <span class="cm">&lt;"The transfer has been netted into a separate Transfer."&gt;</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>TransferState</code> は <code>TradeState</code> と同様の <code>[rootType]</code> であり、個々の資金移動のライフサイクル状態を <code>transferStatus</code> で追跡します。
+              </p>
+              <ul>
+                <li><code>Pending</code>：支払予定が確定し、送金指図待ちの状態。</li>
+                <li><code>Instructed</code>：SWIFT / CLS 等へ支払指図を送信済みの状態。</li>
+                <li><code>Settled</code>：口座での受渡（決済）が完了した状態。</li>
+                <li><code>Netted</code>：同一通貨・同一決済日の他取引とネッティングされ、別のネット決済 <code>Transfer</code> に統合された状態。</li>
+                <li><code>Disputed</code>：金額や口座相違などで決済が係争中の状態。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 3 -->
+          <div class="node-detail-card" data-node-content="transfer-choice" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L249-L261) &amp; product-common-settlement-enum.rosetta (L10-L19)</span>
+              </div>
+              <pre><code><span class="kw">choice</span> <span class="ty">Transfer</span>:
+    <span class="ty">ScheduledTransfer</span>
+    <span class="ty">UnscheduledTransfer</span>
+    <span class="ty">ContingentTransfer</span>
+
+<span class="kw">type</span> <span class="ty">ScheduledTransfer</span> <span class="kw">extends</span> <span class="ty">TransferBase</span>:
+    transferType <span class="ty">ScheduledTransferEnum</span> (1..1)
+    payoutReference <span class="ty">Payout</span> (0..1)
+        <span class="mt">[metadata reference]</span>
+
+<span class="kw">enum</span> <span class="ty">ScheduledTransferEnum</span>:
+    Coupon | DividendReturn | FixedRateReturn | FloatingRateReturn
+    FractionalAmount | InterestReturn | NetInterest | Performance
+    Principal <span class="cm">&lt;"notional of the contract ... e.g. principal payment or delivery"&gt;</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                FX Spot / Forward / Swap の約定済み満期決済は、契約に組み込まれた予定決済であるため <strong><code>ScheduledTransfer</code></strong> を使用します。
+              </p>
+              <ul>
+                <li><strong><code>transferType</code>（必須 <code>1..1</code>）</strong>：FX の2通貨元本交換には <code>ScheduledTransferEnum -> Principal</code> を指定します（中途解約金は <code>UnscheduledTransfer</code>、オプション行使決済は <code>ContingentTransfer</code>）。</li>
+                <li><strong><code>payoutReference</code>（<code>[metadata reference]</code>）</strong>：<code>PayoutBase</code> が持つ <code>[metadata key]</code>（<code>product-common-settlement-type.rosetta:L66</code>）を参照します。特に2つの <code>SettlementPayout</code> を持つ FX Swap では、Near レッグ由来か Far レッグ由来かを識別する重要な系統（Lineage）リンクになります。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 4 -->
+          <div class="node-detail-card" data-node-content="asset-flow-base" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L271-L274) &amp; product-common-settlement-type.rosetta (L21-L33)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">AssetFlowBase</span>:
+    quantity <span class="ty">NonNegativeQuantity</span> (1..1)
+    asset <span class="ty">Asset</span> (1..1)
+    settlementDate <span class="ty">AdjustableOrAdjustedOrRelativeDate</span> (1..1)
+    paymentDiscounting <span class="ty">PaymentDiscounting</span> (0..1)
+
+    <span class="cd">condition</span> QuantityUnitExists:
+        <span class="kw">if</span> asset <span class="kw">as</span> Cash <span class="kw">exists</span>
+        <span class="kw">then</span> quantity -> unit -> currency <span class="kw">exists</span>
+        <span class="kw">else if</span> asset <span class="kw">as</span> Commodity <span class="kw">exists</span>
+        <span class="kw">then</span> quantity -> unit -> capacityUnit <span class="kw">exists</span>
+        <span class="kw">else if</span> asset <span class="kw">as</span> Instrument <span class="kw">exists</span>
+        <span class="kw">then</span> quantity -> unit -> financialUnit <span class="kw">exists</span>
+
+<span class="kw">type</span> <span class="ty">TransferBase</span> <span class="kw">extends</span> <span class="ty">AssetFlowBase</span>:
+    identifier <span class="ty">Identifier</span> (0..*)
+        <span class="mt">[metadata scheme]</span>
+    payerReceiver <span class="ty">PartyReferencePayerReceiver</span> (1..1)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>TransferBase</code>（親 <code>AssetFlowBase</code>）が決済金額・資産・決済日・支払受取当事者の4要素を規定します。
+              </p>
+              <ul>
+                <li><strong>非負数量（<code>NonNegativeQuantity</code>）</strong>：金額は常に正の数（0以上）とし、向きは <code>payerReceiver</code> で表します。</li>
+                <li><strong>制約 <code>QuantityUnitExists</code></strong>：<code>asset</code> が <code>Cash</code> のとき、<code>quantity -> unit -> currency</code>（例：<code>"GBP"</code> / <code>"USD"</code>）の存在が必須です。</li>
+                <li><strong>実体参照の方向（<code>PartyReferencePayerReceiver</code>）</strong>：<code>Product</code> 内の <code>PayoutBase</code> が抽象ロール（<code>Party1</code>/<code>Party2</code>）を使うのに対し、<code>TransferBase</code> は <code>Party</code> 実体（<code>@ref:external</code>）を直接参照します（Lesson 0002 の復習）。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 5 -->
+          <div class="node-detail-card" data-node-content="settlement-base" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>product-common-settlement-type.rosetta (L365-L394) &amp; product-common-settlement-enum.rosetta (L45-L55)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">SettlementBase</span>:
+    <span class="mt">[metadata key]</span>
+    settlementType <span class="ty">SettlementTypeEnum</span> (1..1)
+    transferSettlementType <span class="ty">TransferSettlementEnum</span> (0..1)
+    settlementCurrency <span class="ty">string</span> (0..1)
+    settlementDate <span class="ty">SettlementDate</span> (0..1)
+    settlementProvision <span class="ty">SettlementProvision</span> (0..1)
+    standardSettlementStyle <span class="ty">StandardSettlementStyleEnum</span> (0..1)
+    ...
+
+<span class="kw">type</span> <span class="ty">SettlementProvision</span>:
+    shapingProvisions <span class="ty">ShapingProvision</span> (0..1)
+
+<span class="kw">type</span> <span class="ty">ShapingProvision</span>:
+    shapeSchedule <span class="ty">Money</span> (1..*)
+
+<span class="kw">enum</span> <span class="ty">TransferSettlementEnum</span>:
+    DeliveryVersusDelivery | DeliveryVersusPayment
+    PaymentVersusPayment <span class="cm">&lt;"Simultaneous transfer of cashflows."&gt;</span>
+    NotCentralSettlement</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                契約側の <code>SettlementPayout -> settlementTerms</code>（<code>SettlementTerms extends SettlementBase</code>）に、決済の実行方式や上限ルールを格納します。
+              </p>
+              <ul>
+                <li><strong>PvP（CLS 決済等）</strong>：<code>transferSettlementType: PaymentVersusPayment</code> を設定します。</li>
+                <li><strong>SSI / ネッティング</strong>：<code>standardSettlementStyle</code>（<code>Standard</code> / <code>Net</code> / <code>StandardAndNet</code> / <code>PairAndNet</code>）で標準決済指図やネッティング対象かを示します。</li>
+                <li><strong>決済上限（Shaping 条件）</strong>：<code>settlementProvision -> shapingProvisions -> shapeSchedule</code> に通貨ごとの1件あたり決済上限額（<code>Money</code>）を定義します（第4節で詳述）。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <h3>1-2. 推奨設計：FX Spot / Forward の2通貨物理受渡マッピング（実務データ例）</h3>
+      <p>
+        Lesson 0004 の FX Forward（銀行A <code>Party1</code> が <code>GBP 10,000,000</code> を支払い、銀行B <code>Party2</code> が <code>USD 14,800,000</code> を支払う、約定レート <code>1.48 USD/GBP</code>、決済日 <code>2002-01-25</code>、PvP 決済）が満期決済を迎えるときの、推奨される <code>TransferState</code> 構成を確認します。
+      </p>
+      <p>
+        1つの <code>SettlementPayout</code>（<code>@key: "payout-fx-1"</code>）に対して、<strong>基準通貨（<code>quantity</code>：GBP 10,000,000）</strong> と <strong>対価通貨（<code>derivedQuantity</code>：USD 14,800,000）</strong> の2本の <code>ScheduledTransfer</code> を生成します。方向は、<code>SettlementPayout -> payerReceiver</code>（<code>Party1 &rarr; Party2</code>）が基準通貨（GBP）の支払・受取に対応し、対価通貨（USD）はその逆方向（<code>Party2 &rarr; Party1</code>）になります。また <code>BusinessEvent -> intent</code> には、<code>EventIntentEnum -> PrincipalExchange</code>（<code>event-common-enum.rosetta:L48</code>）が元本交換の意図に対応します（注：<code>EventIntentEnum -> CashFlow</code> のドキュメント <code>L29</code> では「元本交換は <code>CashFlow</code> ではなく専用の <code>PrincipalExchange</code> を使う」と明記されています）。
+      </p>
+
+      <div class="code-header">
+        <span>推奨 JSON パターン：FX Forward 2通貨物理受渡（TransferState × 2、transferHistory 格納イメージ）</span>
+      </div>
+      <pre><code>"transferHistory": [
+  {
+    "transfer": {
+      "@type": "cdm.event.common.ScheduledTransfer",
+      "identifier": [ { "assignedIdentifier": [ { "identifier": { "@data": "TRF-20020125-GBP-01" } } ] } ],
+      "quantity": { "value": 10000000, "unit": { "currency": { "@data": "GBP" } } },
+      "asset": {
+        "@type": "cdm.base.staticdata.asset.common.Cash",
+        "identifier": [ { "identifier": { "@data": "GBP" }, "identifierType": "CurrencyCode" } ],
+        "assetType": "Cash"
+      },
+      "settlementDate": { "adjustedDate": { "@data": "2002-01-25" } },
+      "payerReceiver": {
+        "payerPartyReference":    { "@ref:external": "party2" },  <span class="cm">// Counterparty Role: Party1 (GBP支払)</span>
+        "receiverPartyReference": { "@ref:external": "party1" }   <span class="cm">// Counterparty Role: Party2 (GBP受取)</span>
+      },
+      "transferType": "Principal",
+      "payoutReference": { "@ref": "payout-fx-1" }
+    },
+    "transferStatus": "Settled"
+  },
+  {
+    "transfer": {
+      "@type": "cdm.event.common.ScheduledTransfer",
+      "identifier": [ { "assignedIdentifier": [ { "identifier": { "@data": "TRF-20020125-USD-01" } } ] } ],
+      "quantity": { "value": 14800000, "unit": { "currency": { "@data": "USD" } } },
+      "asset": {
+        "@type": "cdm.base.staticdata.asset.common.Cash",
+        "identifier": [ { "identifier": { "@data": "USD" }, "identifierType": "CurrencyCode" } ],
+        "assetType": "Cash"
+      },
+      "settlementDate": { "adjustedDate": { "@data": "2002-01-25" } },
+      "payerReceiver": {
+        "payerPartyReference":    { "@ref:external": "party1" },  <span class="cm">// Counterparty Role: Party2 (USD支払＝逆方向)</span>
+        "receiverPartyReference": { "@ref:external": "party2" }   <span class="cm">// Counterparty Role: Party1 (USD受取)</span>
+      },
+      "transferType": "Principal",
+      "payoutReference": { "@ref": "payout-fx-1" }
+    },
+    "transferStatus": "Settled"
+  }
+]</code></pre>
+
+      <div class="callout callout-warning">
+        <div class="callout-title">⚠️ 一次ソース実装上の重要な確認点（3つの FX 固有ギャップ）</div>
+        <p>
+          <code>event-common-func.rosetta</code> および <code>event-qualification-func.rosetta</code> の現行 Rune DSL 実装を精査すると、FX 物理受渡を実装・レビューする際に必ず押さえるべき3つの制約があります。
+        </p>
+        <ol style="margin-bottom: 0;">
+          <li>
+            <strong><code>CalculateTransfer</code> / <code>ResolveTransfer</code> は <code>SettlementPayout</code> に未対応</strong>（<code>event-common-func.rosetta:L635-L649, L762-L790</code>）：<br />
+            自動計算関数 <code>ResolveTransfer</code> は <code>AssetPayout</code>・<code>PerformancePayout</code>・<code>InterestRatePayout</code> の3種しか分岐を持ちません。FX 取引では自動計算関数に頼らず、呼び出し側（業務システム）で <code>quantity</code> と <code>derivedQuantity</code> から <code>TransferState</code> を構築し、<code>TransferInstruction</code> にセットして <code>Create_Transfer</code> を呼び出します。
+          </li>
+          <li>
+            <strong><code>Qualify_CashTransfer</code> の件数カウント式との衝突</strong>（<code>event-qualification-func.rosetta:L99-L115</code>）：<br />
+            <code>Qualify_CashTransfer</code> の判定式は <code>beforeTransfers count + transferInstructions count = afterTransfers count</code>（<code>L113</code>）となっています。1つの <code>TransferInstruction</code> 内に2通貨（2件の <code>TransferState</code>）をまとめて渡すと、<code>transferInstructions count</code> は <code>1</code> であるのに対し <code>afterTransfers count</code> は <code>before + 2</code> となり、<strong>判定が <code>False</code></strong> になります。2通貨を1つの PvP 決済イベントとして原子的に記録したい場合、<code>Qualify_CashTransfer</code> は通らない（あるいは通貨ごとに別々の <code>BusinessEvent</code> に分けて <code>Qualify_CashTransfer</code> を通す）という設計トレードオフを認識しておく必要があります。
+          </li>
+          <li>
+            <strong>満期受渡完了時の <code>positionState</code> / <code>closedState</code> 自動遷移は FX 未実装</strong>（<code>event-common-func.rosetta:L667-L672, L2344-L2369</code>）：<br />
+            <code>Create_Transfer</code> が <code>positionState = Settled</code> へ自動更新するのは <code>Qualify_SecurityLending</code> かつ <code>PayoutObligationFulfillmentFromTrade</code> が真の場合のみであり、同関数（<code>L2360-L2368</code>）は <code>SettlementPayout</code> の分岐を持たず <code>default False</code> を返します。また <code>ClosedStateEnum -> Matured</code>（<code>event-common-enum.rosetta:L180</code>）を自動設定する関数も現行 <code>event-common-func.rosetta</code> には存在しません。そのため FX の満期完了管理では、<code>transferHistory</code> 上の全通貨 <code>transferStatus = Settled</code> の確認と、取引クローズ状態（<code>Matured</code>）の付与ルールをシステム側で明示設計します。
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Section 2: FX Swap Near / Far Settlement State Management -->
+    <section>
+      <h2>2. FX Swap の Near / Far レッグ決済状態管理</h2>
+      <p>
+        <strong>金融実務の背景</strong>：FX Swap は、1つの取引契約（<code>Trade</code>）の中に <strong>期近（Near Leg）</strong> と <strong>期先（Far Leg）</strong> という決済日の異なる2回の2通貨交換を持ちます。検証済み一次ソース <code>fx-ex08-fx-swap.json</code>（GBP/USD スワップ、元本 GBP 10,000,000）では、<code>economicTerms -> payout</code> に2つの <code>SettlementPayout</code> が格納され、<code>tradeLot[0] -> priceQuantity</code> にも2要素（Near：<code>@key:scoped "price-1"</code> 1.48 / <code>quantity-1</code> GBP 10M / <code>derivedQuantity</code> USD 14.8M、Far：<code>"price-2"</code> 1.50 / <code>quantity-2</code> GBP 10M / <code>derivedQuantity</code> USD 15.0M）が並んでいます。
+      </p>
+
+      <h3>2-1. 推奨設計：Near 決済後〜Far 決済完了までの段階的状態遷移</h3>
+      <p>
+        FX Swap では、Near レッグが満期決済されても Far レッグの将来の受渡義務が残っているため、<strong>取引（<code>TradeState</code>）自体はオープン状態を維持</strong>し、各レッグの受渡完了を <code>transferHistory</code> と <code>payoutReference</code> の組み合わせで追跡します。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 18%;">時点（フェーズ）</th>
+            <th style="width: 24%;"><code>TradeState -> state</code></th>
+            <th style="width: 22%;"><code>tradeLot -> priceQuantity</code></th>
+            <th style="width: 36%;"><code>transferHistory</code> の蓄積状態</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>① 約定・契約成立</strong><br />（2002-01-23）</td>
+            <td><code>positionState: Formed</code><br /><code>closedState: absent</code></td>
+            <td>Near: GBP 10M / USD 14.8M (1.48)<br />Far: GBP 10M / USD 15.0M (1.50)</td>
+            <td>空配列 <code>[]</code>（未決済）</td>
+          </tr>
+          <tr>
+            <td><strong>② Near レッグ決済</strong><br />（2002-01-25）</td>
+            <td><strong><code>positionState: Formed</code> を維持</strong><br />（Far 残存のため閉じない）</td>
+            <td><strong>2要素とも変更しない</strong><br />（契約当初の Near/Far 条件を保持）</td>
+            <td><strong>計2件追記</strong>（いずれも <code>payoutReference: Near</code>）：<br />・GBP 10.0M（Party1 &rarr; Party2, <code>Settled</code>）<br />・USD 14.8M（Party2 &rarr; Party1, <code>Settled</code>）</td>
+          </tr>
+          <tr>
+            <td><strong>③ Far レッグ決済</strong><br />（2002-02-25）</td>
+            <td>全決済義務完了<br />（クローズ管理時は <code>Closed / Matured</code>）</td>
+            <td>契約元本を保持（全額満期決済）</td>
+            <td><strong>累計4件</strong>（Near 2件 ＋ <code>payoutReference: Far</code> 2件）：<br />・GBP 10.0M（Party2 &rarr; Party1, <code>Settled</code>）<br />・USD 15.0M（Party1 &rarr; Party2, <code>Settled</code>）</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout">
+        <div class="callout-title">💡 設計上の補足：Near レッグ決済後に <code>QuantityChange(0.0)</code> を使ってはいけない理由</div>
+        <p style="margin-bottom: 0;">
+          「Near レッグが終わったので Near の数量だけ 0 にしよう」として <code>Create_TerminationInstruction</code>（<code>event-common-func.rosetta:L2080-L2108</code>）や通貨単位一致の <code>QuantityChange(Replace, 0.0 GBP)</code> を適用するのは不適切です。<code>fx-ex08-fx-swap.json</code>（<code>L100-L108, L146-L154</code>）のとおり、FX Swap では Near と Far の <strong>両方の <code>priceQuantity</code> が同一の通貨単位（<code>GBP</code>）</strong> を持つため、<code>UpdateAmountForEachMatchingQuantity</code>（<code>product-common-settlement-func.rosetta:L8-L32</code>）は通貨単位が一致する全要素を一括で <code>0.0 GBP</code> に書き換えてしまい、Far レッグのポジションまで消滅して <code>TradeState</code> 全体が <code>Closed</code> になってしまいます。Near レッグ決済済みの管理は、<code>priceQuantity</code> のゼロ化ではなく <strong><code>transferHistory</code> 上で <code>payoutReference</code>（Near）の2通貨が <code>Settled</code> であること</strong> で判定するのが正規設計です。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 3: FX Roll (Rollover) and TermsChange / Renegotiation -->
+    <section>
+      <h2>3. 期日延長（FX Roll / Rollover）と条件変更（<code>TermsChange</code> / <code>Renegotiation</code>）</h2>
+      <p>
+        <strong>金融実務の背景（FX Rollover）</strong>：FX Forward の満期が近づいた際、顧客やトレーダーが実際の資金受渡を先送りしてポジションを維持したい場合、満期日を延長する <strong>ロールオーバー（FX Roll）</strong> を行います。実務上は主に次の2パターンがあります。
+      </p>
+      <ul>
+        <li><strong>マーケットレート・ロール（Market Rate Roll）</strong>：既存フォワードの満期日に市場スポットレートで反対売買（決済またはクローズ）しつつ、新期日のフォワードを「市場スポット＋新フォワードポイント」で新たに約定する（実務上は既存取引の決済＋FX Swap 執行として処理されることも多い）。</li>
+        <li><strong>ヒストリカルレート・ロールオーバー（Historical Rate Rollover / HRR）</strong>：原契約の約定レートを引き継ぎ、スワップポイント差額を調整して決済日を延長する（規制・会計上の制約が厳しく、銀行・顧客間で個別管理される）。</li>
+      </ul>
+
+      <h3>3-1. 推奨設計①：<code>Split</code> による旧取引クローズ＋新期日取引生成（<code>Create_RollPrimitiveInstruction</code> パターン）</h3>
+      <p>
+        CDM が標準提供するロールの設計パターンは、<code>Create_RollPrimitiveInstruction</code>（<code>event-common-func.rosetta:L1466-L1531</code>）に示される <strong>「1つの <code>SplitInstruction</code> の中で、①既存取引を終了（<code>Termination</code>）させ、②新期日・新レートの取引を生成（<code>quantityChange</code> + <code>termsChange</code>）する」</strong> 2枝構成です。検証済みテストケース <code>functions/repo-and-bond/roll-output.json</code> でも、1件の <code>before</code> から <code>after</code> に「閉鎖1件（<code>Closed / Terminated</code>）＋有効1件（新期日）」が出力されます。
+      </p>
+
+      <div class="code-header">
+        <span>event-common-func.rosetta (L1466-L1531) — Create_RollPrimitiveInstruction &amp; Create_RollTermChangeInstruction</span>
+      </div>
+      <pre><code><span class="kw">func</span> Create_RollPrimitiveInstruction:
+    <span class="kw">inputs</span>:
+        tradeState <span class="ty">TradeState</span> (1..1)
+        effectiveRollDate <span class="ty">AdjustableOrRelativeDate</span> (1..1)
+        terminationDate <span class="ty">AdjustableOrRelativeDate</span> (1..1)
+        priceQuantity <span class="ty">PriceQuantity</span> (1..*)
+    <span class="kw">output</span>:
+        instruction <span class="ty">PrimitiveInstruction</span> (1..1)
+
+    <span class="kw">set</span> instruction -> split -> breakdown:
+        [Create_TerminationInstruction(tradeState, terminationDate)]   <span class="cm">// 枝1: 旧取引の残高を 0.0 にして閉鎖</span>
+
+    <span class="kw">add</span> instruction -> split -> breakdown:                              <span class="cm">// 枝2: 新期日・新レート/数量の新取引</span>
+        [
+            <span class="ty">PrimitiveInstruction</span> {
+                quantityChange:
+                    <span class="ty">QuantityChangeInstruction</span> {
+                        change: priceQuantity,
+                        direction: QuantityChangeDirectionEnum -> Replace,
+                        lotIdentifier: empty
+                    },
+                termsChange: Create_RollTermChangeInstruction(
+                            tradeState -> trade -> product,
+                            effectiveRollDate,
+                            terminationDate
+                        ),
+                ...
+            }
+        ]</code></pre>
+
+      <h3>3-2. FX Forward ロールへの適用ポイント（<code>SettlementPayout</code> の期日更新と <code>priceQuantity</code> 整合）</h3>
+      <p>
+        上記の <code>Split</code> 2枝パターンを FX Forward（例：元取引 <code>EUR 10,000,000</code>、旧期日 <code>2026-06-30</code>、旧レート <code>1.0850 USD/EUR</code>、対価 <code>USD 10,850,000</code> を、新期日 <code>2026-09-30</code>、新レート <code>1.0920 USD/EUR</code>、対価 <code>USD 10,920,000</code> へ延長）へ適用する際は、<strong><code>Product</code> 側と <code>TradeLot</code> 側の両面</strong>を正確に更新します。
+      </p>
+      <ul>
+        <li><strong><code>Product</code> 側（枝2の <code>termsChange -> product</code>）</strong>：<code>Create_RollTermChangeInstruction</code>（<code>L1519-L1531</code>）は <code>economicTerms -> effectiveDate</code> と <code>terminationDate</code> しか更新しませんが、FX Forward の実際の決済日は <strong><code>economicTerms -> payout -> SettlementPayout -> settlementTerms -> settlementDate -> valueDate</code></strong> に格納されます（Lesson 0004）。そのため FX ロールでは、<code>TermsChangeInstruction -> product</code> 内の <code>SettlementPayout -> settlementTerms -> settlementDate</code> を <code>2026-09-30</code> へ更新します（<code>economicTerms -> terminationDate</code> を併用している場合は同期更新）。</li>
+        <li><strong><code>TradeLot -> priceQuantity</code> 側（枝2の <code>quantityChange: Replace</code>）</strong>：新レート（<code>price.value: 1.0920</code>、Spot＋新 Forward Points の <code>PriceComposite</code>）と、それに整合する <strong><code>derivedQuantity.value: 10920000 USD</code></strong> をセットで置換し、三角整合性（<i>1.0920</i> &times; <i>10,000,000</i> = <i>10,920,000</i>）を保ちます。なお一部ロール（Partial Roll：例として 10M のうち 6M だけロール）を行う場合は、枝2の <code>quantity</code> を <code>6,000,000 EUR</code>、<code>derivedQuantity</code> を <code>6,552,000 USD</code> とします。</li>
+        <li><strong>差金調整を伴う場合</strong>：ロール時に旧約定レートと市場スポットレートの差額を現金清算する場合は、枝1またはイベント内の <code>transfer</code>（<code>UnscheduledTransfer</code>）で調整キャッシュフローを記録できます。</li>
+      </ul>
+
+      <div class="callout callout-warning">
+        <div class="callout-title">⚠️ 一次ソース検証：現行 <code>Qualify_Roll</code>（<code>event-qualification-func.rosetta:L673-L695</code>）の制約</div>
+        <p style="margin-bottom: 0.5rem;">
+          一次ソースの <code>Qualify_Roll</code> を確認すると、この関数は <strong>Repo（レポ取引）ロールを前提</strong> に書かれており、以下の条件を必須としています：
+        </p>
+        <ul style="margin-bottom: 0;">
+          <li><code>beforeEconomicterms -> collateral exists</code> かつ <code>openEconomicTerms -> collateral exists</code>（<code>L688-L689</code>）</li>
+          <li><code>openEconomicTerms -> payout = beforeEconomicterms -> payout</code>（<code>L691</code>）</li>
+          <li><code>openEconomicTerms -> effectiveDate = beforeEconomicterms -> terminationDate</code>（<code>L693</code>）</li>
+        </ul>
+        <p style="margin-top: 0.5rem; margin-bottom: 0;">
+          したがって、<code>economicTerms -> collateral</code> を持たず、かつ <code>payout</code> 内部の <code>settlementDate</code> を書き換える無担保 FX Forward のロールでは、現行の <code>Qualify_Roll</code> は <strong><code>False</code></strong> を返します。ロールの <code>Split</code> 構造自体は FX にも有効な正規モデリングですが、自動分類（<code>eventQualifier</code>）を当てにする場合はこの仕様差を前提に設計する必要があります。
+        </p>
+      </div>
+
+      <h3>3-3. 別案との比較：元取引を閉じない条件変更（<code>TermsChange</code> / <code>Qualify_Renegotiation</code>）と早期終了（<code>Cancellation</code>）</h3>
+      <p>
+        実務上「元の取引 ID（UTI）を閉鎖せず、同一契約のまま条件・期日を変更（Amendment / Renegotiation）したい」ケースでは、<code>Split</code> を使わず単一の <code>TradeState</code> に <strong><code>TermsChangeInstruction</code></strong>（＋レートや数量も変わる場合は <code>QuantityChangeInstruction</code>）を直接適用します。
+      </p>
+
+      <div class="code-header">
+        <span>event-common-type.rosetta (L180-L186) &amp; event-qualification-func.rosetta (L573-L590)</span>
+      </div>
+      <pre><code><span class="kw">type</span> <span class="ty">TermsChangeInstruction</span>:
+    product <span class="ty">NonTransferableProduct</span> (0..1)
+    ancillaryParty <span class="ty">AncillaryParty</span> (0..*)
+    adjustment <span class="ty">NotionalAdjustmentEnum</span> (0..1)
+
+    <span class="cd">condition</span> AtLeastOneOf:
+        (product <span class="kw">exists</span> <span class="kw">or</span> ancillaryParty <span class="kw">exists</span> <span class="kw">or</span> adjustment <span class="kw">exists</span>)
+
+<span class="kw">func</span> Qualify_Renegotiation:
+    <span class="kw">set</span> is_event:
+        (businessEvent -> intent <span class="kw">is absent</span> <span class="kw">or</span> businessEvent -> intent = EventIntentEnum -> ContractTermsAmendment)
+            <span class="kw">and</span> (businessEvent -> instruction
+                <span class="kw">extract</span>
+                    (primitiveInstruction -> termsChange <span class="kw">only exists</span>
+                     <span class="kw">or</span> (primitiveInstruction -> termsChange, primitiveInstruction -> quantityChange) <span class="kw">only exists</span>)) <span class="kw">all</span> = True
+            <span class="kw">and</span> (QuantityDecreasedToZero(businessEvent -> instruction -> before, businessEvent -> after) = False)
+            <span class="kw">and</span> businessEvent -> after -> state -> closedState <span class="kw">is absent</span></code></pre>
+
+      <p>
+        <code>Create_TermsChange</code>（<code>event-common-func.rosetta:L1021-L1050</code>）は、指定された <code>product</code>・<code>ancillaryParty</code>・<code>adjustment</code> を上書きし、<code>tradeLot</code> や <code>counterparty</code>・<code>tradeIdentifier</code> は維持します。<code>TermsChange</code> と <code>QuantityChange</code> を同一 <code>PrimitiveInstruction</code> に併記した場合、<code>Create_TradeState</code> の実行順序（<code>L2168-L2176</code>）により <code>quantityChange</code> → <code>termsChange</code> の順で適用され、<code>intent</code> が未設定または <code>ContractTermsAmendment</code> であれば、無担保 FX Forward でも <strong><code>Qualify_Renegotiation</code> が <code>True</code></strong> になります（なお、再交渉手数料を伴う <code>transfer</code> を併記すると、現行 <code>L588</code> の <code>only exists</code> 条件により <code>Qualify_Renegotiation</code> は <code>False</code> になる点にも注意してください。コメント <code>L573</code> と実装 <code>L588</code> に差分があります）。
+      </p>
+      <p>
+        なお、期日を前倒しして早期終了する <strong><code>Create_CancellationPrimitiveInstruction</code></strong>（<code>event-common-func.rosetta:L1617-L1654</code>）および <strong><code>Qualify_Cancellation</code></strong>（<code>event-qualification-func.rosetta:L76-L97</code>）は、<code>Roll</code> と同じく <code>Split</code> 2枝（旧取引閉鎖＋短縮後 <code>terminationDate</code> の新取引）で構成され、<code>open -> terminationDate &lt; closed -> terminationDate</code> を判定します。
+      </p>
+    </section>
+
+    <!-- Section 4: Shaping (Split into smaller settlement tickets) -->
+    <section>
+      <h2>4. 受取・決済の分割（Shaping：<code>Create_ShapingInstruction</code> と <code>Qualify_Shaping</code>）</h2>
+      <p>
+        <strong>金融実務の背景（Shaping / 決済上限に伴うチケット分割）</strong>：機関投資家や銀行間で大口の FX 取引（例：<code>EUR 100,000,000</code> の FX Forward）を約定したものの、決済システム（CLS や各国 RTGS・カストディ等）の1件あたり決済上限（例：<code>EUR 40,000,000</code>）を超えるため、<strong>取引当事者（Counterparty）は変えずに</strong>、上限以下の複数チケット（例：<code>40M</code>・<code>40M</code>・<code>20M</code> の3件）に分割して決済・管理する操作を <strong>Shaping（シェーピング）</strong> と呼びます。
+      </p>
+
+      <h3>4-1. 契約側の上限ルール：<code>SettlementProvision -> shapingProvisions</code></h3>
+      <p>
+        あらかじめ契約条件として通貨ごとの1件あたり決済上限を定義する場合は、<code>SettlementPayout -> settlementTerms -> settlementProvision -> shapingProvisions -> shapeSchedule</code>（<code>product-common-settlement-type.rosetta:L377, L390-L394</code>）に <code>Money (1..*)</code> を設定します（例：<code>{ value: 40000000, unit: { currency: "EUR" } }</code>）。
+      </p>
+
+      <h3>4-2. 推奨設計：<code>Create_ShapingInstruction</code> の <code>Split</code>＋<code>packageReference</code> 構造</h3>
+      <p>
+        実際の Shaping イベントは、<code>Create_ShapingInstruction</code>（<code>event-common-func.rosetta:L1697-L1744</code>）に従い、<strong><code>SplitInstruction -> breakdown</code> に「元取引の閉鎖（1枝）＋分割後の新取引（2枝以上）」</strong> を並べて構成します。分割後の各取引は、<code>ExecutionDetails -> packageReference</code>（<code>IdentifiedList</code>：<code>listId</code>＝共通パッケージ ID、<code>componentId (2..*)</code>＝全分割チケットの ID リスト）によって「元は1つの大口取引から分割された一体のパッケージである」ことが明示的に紐づけられます。
+      </p>
+
+      <div class="code-header">
+        <span>event-common-func.rosetta (L1697-L1744, L1965-L1976) &amp; event-qualification-func.rosetta (L717-L748)</span>
+      </div>
+      <pre><code><span class="kw">func</span> Create_ShapingInstruction:
+    <span class="kw">inputs</span>:
+        tradeState <span class="ty">TradeState</span> (1..1)        <span class="cm">// 分割前の元取引（例: EUR 100M）</span>
+        tradeLots <span class="ty">TradeLot</span> (2..*)           <span class="cm">// 分割後の各ロット（例: 40M, 40M, 20M）※最低2件</span>
+        shapeIdentifier <span class="ty">Identifier</span> (1..1)   <span class="cm">// 共通パッケージ ID（listId）</span>
+    <span class="kw">output</span>:
+        instruction <span class="ty">PrimitiveInstruction</span> (1..1)
+
+    <span class="kw">alias</span> componentId:
+        tradeLots <span class="kw">extract</span> item -> lotIdentifier <span class="kw">only-element</span>
+
+    <span class="kw">set</span> instruction -> split -> breakdown:
+        [Create_TerminationInstruction(tradeState, empty)]   <span class="cm">// 枝1: 元取引を 0.0 で閉鎖</span>
+
+    <span class="kw">add</span> instruction -> split -> breakdown:                    <span class="cm">// 枝2..N: 各分割チケット</span>
+        tradeLots <span class="kw">extract</span> priceQuantity <span class="kw">then extract</span>
+            <span class="ty">PrimitiveInstruction</span> {
+                contractFormation: <span class="kw">if</span> tradeState -> state -> positionState = Formed <span class="kw">then</span> ...,
+                execution: <span class="ty">ExecutionInstruction</span> {
+                    ...,
+                    executionDetails: Create_PackageExecutionDetails(
+                        tradeState -> trade -> executionDetails,
+                        shapeIdentifier,   <span class="cm">// packageReference -> listId</span>
+                        componentId        <span class="cm">// packageReference -> componentId (2..*)</span>
+                    )
+                },
+                quantityChange: <span class="ty">QuantityChangeInstruction</span> {
+                    change: item,
+                    direction: QuantityChangeDirectionEnum -> Replace,
+                    lotIdentifier: empty
+                }, ...
+            }</code></pre>
+
+      <h3>4-3. FX Forward（EUR 100M @ 1.0850）を 40M / 40M / 20M に分割したときの <code>priceQuantity</code> と <code>packageReference</code></h3>
+      <p>
+        FX Forward を Shaping する際は、分割後の各 <code>TradeLot -> priceQuantity</code> において、<strong>約定レート（<code>1.0850 USD/EUR</code>）を共通に保ったまま、基準通貨 <code>quantity</code> と対価通貨 <code>derivedQuantity</code> の両方を按分更新</strong>します。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 18%;"><code>after</code> の枝</th>
+            <th style="width: 16%;"><code>positionState</code></th>
+            <th style="width: 18%;">基準通貨 (EUR)</th>
+            <th style="width: 20%;">対価通貨 (USD)</th>
+            <th style="width: 28%;"><code>executionDetails -> packageReference</code></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>枝1（元取引）</strong></td>
+            <td><code>Closed</code><br />(<code>Terminated</code>)</td>
+            <td><code>0.0</code> EUR</td>
+            <td>（閉鎖済み）</td>
+            <td>なし（元取引の <code>executionDetails</code>）</td>
+          </tr>
+          <tr>
+            <td><strong>枝2（Ticket 1）</strong></td>
+            <td><code>Formed</code></td>
+            <td><code>40,000,000</code></td>
+            <td><code>43,400,000</code> (@ 1.0850)</td>
+            <td rowspan="3">全3件で <strong>同一の <code>IdentifiedList</code></strong>：<br /><code>listId</code>: <code>"SHP-PKG-001"</code><br /><code>componentId</code>: <code>["SHP-1", "SHP-2", "SHP-3"]</code></td>
+          </tr>
+          <tr>
+            <td><strong>枝3（Ticket 2）</strong></td>
+            <td><code>Formed</code></td>
+            <td><code>40,000,000</code></td>
+            <td><code>43,400,000</code> (@ 1.0850)</td>
+          </tr>
+          <tr>
+            <td><strong>枝4（Ticket 3）</strong></td>
+            <td><code>Formed</code></td>
+            <td><code>20,000,000</code></td>
+            <td><code>21,700,000</code> (@ 1.0850)</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>4-4. <code>Qualify_Shaping</code> の4条件と一次ソース上の注意点</h3>
+      <p>
+        <code>Qualify_Shaping</code>（<code>event-qualification-func.rosetta:L717-L748</code>）は、以下の4条件すべてが真のときに <code>"Shaping"</code> と判定します。
+      </p>
+      <ol>
+        <li><strong>1-to-N の構成</strong>：<code>beforeTradeState</code> が存在し、<code>after</code> に閉鎖取引が1件（<code>closedTradeState</code>）、有効取引が2件以上（<code>openTradeStates count &gt; 1</code>）あること。</li>
+        <li><strong>プリミティブ構成</strong>：<code>instruction -> primitiveInstruction -> split only exists</code> であること。</li>
+        <li><strong>相手方の不変性</strong>：すべての有効取引で <code>counterparty -> partyReference</code> が <code>before</code> と一致すること（相手方が変わる <code>Allocation</code> や <code>Novation</code> との決定的な違い）。</li>
+        <li><strong>共通パッケージ参照</strong>：すべての有効取引に <code>executionDetails -> packageReference</code> が存在し、かつ <code>packageRef distinct count = 1</code>（全件が同一のパッケージ定義を持つ）であること。</li>
+      </ol>
+
+      <div class="callout callout-warning">
+        <div class="callout-title">⚠️ 一次ソース確認：Shaping にまつわる3つの実コード上の注意点</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>注意点①（コメントと実コードの差分）</strong>：<code>Qualify_Shaping</code> のコメント（<code>L717</code>）には「<code>SplitPrimitive</code> 型に分割前後の数量合計が一致する制約がある」と記載されていますが、現行の <code>SplitInstruction</code>（<code>event-common-type.rosetta:L188-L190</code>）には合計一致を検査する <code>condition</code> は定義されていません。合計整合（<i>40M + 40M + 20M = 100M</i>）の検証はアプリ側で担保する必要があります。
+          </li>
+          <li>
+            <strong>注意点②（<code>lotIdentifier</code> の必須性）</strong>：<code>Create_ShapingInstruction</code>（<code>L1705-L1706</code>）は入力 <code>tradeLots</code> の <code>lotIdentifier</code> から <code>packageReference -> componentId</code> を抽出します（<code>IdentifiedList -> componentId</code> は <code>2..*</code> 必須）。入力の <code>tradeLots</code> に <code>lotIdentifier</code> を入れ忘れると <code>packageReference</code> が正しく構成されません（参考：<code>pair-off-output.json:L1406-L1430</code> に正規の <code>packageReference</code> シリアライズ例があります）。
+          </li>
+          <li>
+            <strong>注意点③（<code>split -> breakdown</code> 内での <code>execution</code> 使用）</strong>：Lesson 0009 で学んだ <code>Instruction -> condition NewTrade</code> は外側の <code>Instruction -> primitiveInstruction -> execution</code> を検査します。<code>Create_ShapingInstruction</code> では <code>split -> breakdown</code> の内側に <code>execution</code> を置き、<code>Create_Split</code> が各枝ごとに <code>Create_TradeState</code> を直接呼び出すため、<code>NewTrade</code> 制約と衝突せずに新しい <code>executionDetails</code> 付き取引を生成できます。
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 5: Comprehensive Comparison Table -->
+    <section>
+      <h2>5. FX Spot / Forward / Swap ライフサイクルイベント総括比較表</h2>
+      <p>
+        本レッスンで扱った物理受渡・Near/Far 段階決済・期日延長（Roll）・条件変更（Renegotiation）・分割受渡（Shaping）、および関連する相殺紐づけ（Pair-Off：<code>Create_PairOffInstruction</code>、<code>event-common-func.rosetta:L1656-L1695</code>）を一覧で対比します。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 15%;">イベント名</th>
+            <th style="width: 21%;">プリミティブ構成</th>
+            <th style="width: 14%;"><code>before &rarr; after</code></th>
+            <th style="width: 22%;"><code>priceQuantity</code> / <code>transferHistory</code></th>
+            <th style="width: 28%;"><code>Qualify_*</code> と FX 適用時の要点</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>物理受渡決済</strong><br />（Spot / Fwd）</td>
+            <td><code>transfer</code><br />(<code>ScheduledTransfer</code> × 2)</td>
+            <td>1 &rarr; 1<br />（履歴追記）</td>
+            <td><code>priceQuantity</code> 不変<br /><code>transferHistory</code> に2通貨（<code>Principal</code>）追記</td>
+            <td><code>Qualify_CashTransfer</code>（<code>L99</code>）は1命令1件前提。2通貨同梱時は件数式不一致に注意。<code>intent: PrincipalExchange</code>。</td>
+          </tr>
+          <tr>
+            <td><strong>FX Swap Near 決済</strong><br />（Far 残存）</td>
+            <td><code>transfer</code><br />(<code>payoutReference: Near</code>)</td>
+            <td>1 &rarr; 1<br />（<code>Formed</code> 維持）</td>
+            <td><code>priceQuantity</code> 不変（0にしない）<br /><code>transferHistory</code> に Near 2通貨追記</td>
+            <td>Far 決済完了まで <code>Closed</code> にしない。<code>payoutReference</code> で Near/Far 由来を区別。</td>
+          </tr>
+          <tr>
+            <td><strong>期日延長</strong><br />（FX Roll）</td>
+            <td><code>split</code>（2枝）：<br />① <code>quantityChange(0)</code><br />② <code>quantityChange</code> + <code>termsChange</code></td>
+            <td>1 &rarr; 2<br />（閉鎖1・有効1）</td>
+            <td>枝1：残高 0.0（<code>Closed</code>）<br />枝2：新レート＋新 <code>derivedQuantity</code></td>
+            <td><code>SettlementPayout -> settlementTerms -> settlementDate</code> を更新。現行 <code>Qualify_Roll</code>（<code>L673</code>）は担保必須のため無担保 FX は偽。</td>
+          </tr>
+          <tr>
+            <td><strong>契約条件変更</strong><br />（Renegotiation）</td>
+            <td><code>termsChange</code><br />（＋任意で <code>quantityChange</code>）</td>
+            <td>1 &rarr; 1<br />（元 ID 維持）</td>
+            <td>同一取引のまま <code>product</code>（期日等）とレート・<code>derivedQuantity</code> を更新</td>
+            <td><code>Qualify_Renegotiation</code>（<code>L573</code>）は <code>intent</code> 未設定または <code>ContractTermsAmendment</code> で無担保 FX でも真。</td>
+          </tr>
+          <tr>
+            <td><strong>分割受渡</strong><br />（Shaping）</td>
+            <td><code>split</code>（1＋N 枝）：<br />① <code>quantityChange(0)</code><br />② <code>execution(pkg)</code> + <code>quantityChange</code></td>
+            <td>1 &rarr; 1＋N<br />（閉鎖1・有効 N）</td>
+            <td>枝1：残高 0.0（<code>Closed</code>）<br />枝2..N：同一レートで <code>quantity</code> と <code>derivedQuantity</code> を按分</td>
+            <td><code>Qualify_Shaping</code>（<code>L717</code>）：相手方不変・全有効取引が同一 <code>packageReference</code> を共有。合計一致はアプリ側検証。</td>
+          </tr>
+          <tr>
+            <td><strong>決済ネッティング紐づけ</strong><br />（Pair-Off）</td>
+            <td>複数 <code>Instruction</code> に共通 <code>packageReference</code> を付与（元取引は閉じない）</td>
+            <td>N &rarr; N<br />（N &ge; 2）</td>
+            <td>各取引の <code>executionDetails -> packageReference</code> に共通 <code>pairReference</code> を付与</td>
+            <td><code>Create_PairOffInstruction</code>（<code>L1656</code>）。反対方向の複数 FX Forward をネッティング決済用に束ねる際に利用。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 6: Interactive Mapping Exercise -->
+    <section>
+      <h2>6. 実践演習①：FX 実務シナリオ ↔ CDM マッピング検証</h2>
+      <p>
+        各 FX 実務シナリオに対し、一次ソースの型・制約・関数仕様に適合する正規の CDM 構成を選択して「検証」を押してください。
+      </p>
+
+      <div class="mapping-container">
+        <!-- Mapping 1 -->
+        <div class="mapping-item"
+          data-answer="ScheduledTransfer（transferType: Principal、asset: Cash、payoutReference 付与）を逆方向2本で構築し、契約側に PaymentVersusPayment を設定"
+          data-explanation="FX Spot / Forward の満期物理受渡では、予定決済である <code>ScheduledTransfer</code>（<code>transferType: Principal</code>、<code>asset: Cash</code>、<code>quantity: NonNegativeQuantity</code>、<code>payerReceiver: PartyReferencePayerReceiver</code>、<code>payoutReference</code>）を2通貨分（基準通貨と対価通貨の逆方向）記録します。PvP 決済方式は契約側の <code>SettlementTerms -> transferSettlementType: PaymentVersusPayment</code>（<code>product-common-settlement-type.rosetta:L369</code>）で表現します。">
+          <div class="mapping-prompt">
+            演習 1：FX Forward（<code>GBP 10,000,000</code> 対 <code>USD 14,800,000</code>、CLS による PvP 決済）の満期物理受渡を表現する正規の CDM 構造は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="UnscheduledTransfer（transferType: Termination）1本に差額の正負符号付き金額を記録する">UnscheduledTransfer（transferType: Termination）1本に差額の正負符号付き金額を記録する</option>
+              <option value="ScheduledTransfer（transferType: Principal、asset: Cash、payoutReference 付与）を逆方向2本で構築し、契約側に PaymentVersusPayment を設定">ScheduledTransfer（transferType: Principal、asset: Cash、payoutReference 付与）を逆方向2本で構築し、契約側に PaymentVersusPayment を設定</option>
+              <option value="ResolveTransfer 関数へ SettlementPayout を渡せば2通貨の ScheduledTransfer と positionState: Settled が自動生成される">ResolveTransfer 関数へ SettlementPayout を渡せば2通貨の ScheduledTransfer と positionState: Settled が自動生成される</option>
+              <option value="ContingentTransfer（transferType: Exercise）を2本作成し、payerReceiver には抽象ロール Party1 / Party2 を指定する">ContingentTransfer（transferType: Exercise）を2本作成し、payerReceiver には抽象ロール Party1 / Party2 を指定する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 2 -->
+        <div class="mapping-item"
+          data-answer="payoutReference で Near の SettlementPayout を指す2通貨の ScheduledTransfer を transferHistory に追記し、positionState: Formed と priceQuantity は維持する"
+          data-explanation="FX Swap では Near レッグ決済後も Far レッグの義務が残るため、<code>TradeState</code> は <code>Closed</code> にせずオープン（<code>Formed</code>）を維持します。また <code>Create_TerminationInstruction</code> 等で <code>GBP 0.0</code> に置換すると同一通貨単位を持つ Far レッグの数量までゼロ化されるため、<code>priceQuantity</code> は変更せず <code>transferHistory</code> と <code>payoutReference</code> で Near 完了を管理します。">
+          <div class="mapping-prompt">
+            演習 2：GBP/USD FX Swap（Near：1月25日、Far：2月25日）について、1月25日に Near レッグの2通貨受渡が完了した直後の <code>TradeState</code> の正規の状態管理は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="QuantityChange(Replace, 0.0 GBP) を実行して Near レッグを閉じ、Far レッグだけを新取引として作り直す">QuantityChange(Replace, 0.0 GBP) を実行して Near レッグを閉じ、Far レッグだけを新取引として作り直す</option>
+              <option value="TermsChange で economicTerms -> payout から Near の SettlementPayout 要素を削除し、transferHistory は空のままにする">TermsChange で economicTerms -> payout から Near の SettlementPayout 要素を削除し、transferHistory は空のままにする</option>
+              <option value="payoutReference で Near の SettlementPayout を指す2通貨の ScheduledTransfer を transferHistory に追記し、positionState: Formed と priceQuantity は維持する">payoutReference で Near の SettlementPayout を指す2通貨の ScheduledTransfer を transferHistory に追記し、positionState: Formed と priceQuantity は維持する</option>
+              <option value="positionState を即座に Closed、closedState を Matured に更新した上で、Far 決済日に再び Formed へ戻す">positionState を即座に Closed、closedState を Matured に更新した上で、Far 決済日に再び Formed へ戻す</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 3 -->
+        <div class="mapping-item"
+          data-answer="Split の2枝構成（枝1: 残高 0.0 で旧取引閉鎖、枝2: termsChange で SettlementPayout の settlementDate を新期日へ更新＋quantityChange で新レートと derivedQuantity を置換）"
+          data-explanation="<code>Create_RollPrimitiveInstruction</code>（<code>event-common-func.rosetta:L1466-L1494</code>）の <code>Split</code> 2枝パターンを FX Forward へ適用する場合、枝1で旧取引を閉鎖し、枝2で <code>SettlementPayout -> settlementTerms -> settlementDate</code> の新期日化と、<code>priceQuantity</code> における新フォワードレートおよび整合する <code>derivedQuantity</code> の置換をセットで行います（なお現行 <code>Qualify_Roll</code> は担保必須のため無担保 FX では真になりません）。">
+          <div class="mapping-prompt">
+            演習 3：無担保 FX Forward（EUR 10M、旧期日 6/30 @ 1.0850）を、旧取引を閉鎖済みとして監査分離しつつ、新期日 9/30 @ 1.0920 へロールオーバーする正規の構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Create_RollTermChangeInstruction のみを実行し、economicTerms -> terminationDate だけ更新すれば SettlementPayout の決済日も自動連動する">Create_RollTermChangeInstruction のみを実行し、economicTerms -> terminationDate だけ更新すれば SettlementPayout の決済日も自動連動する</option>
+              <option value="Split の2枝構成（枝1: 残高 0.0 で旧取引閉鎖、枝2: termsChange で SettlementPayout の settlementDate を新期日へ更新＋quantityChange で新レートと derivedQuantity を置換）">Split の2枝構成（枝1: 残高 0.0 で旧取引閉鎖、枝2: termsChange で SettlementPayout の settlementDate を新期日へ更新＋quantityChange で新レートと derivedQuantity を置換）</option>
+              <option value="partyChange で相手方を同一銀行のまま差し替え、transferHistory に新期日を設定する">partyChange で相手方を同一銀行のまま差し替え、transferHistory に新期日を設定する</option>
+              <option value="quantityChange で新レートだけを更新し、derivedQuantity は旧約定額（USD 10,850,000）のまま据え置く">quantityChange で新レートだけを更新し、derivedQuantity は旧約定額（USD 10,850,000）のまま据え置く</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 4 -->
+        <div class="mapping-item"
+          data-answer="Split の4枝（枝1: 元取引 0.0 閉鎖、枝2〜4: 同一相手方のまま 40M/40M/20M へ quantity＋derivedQuantity を按分し、共通の executionDetails -> packageReference を付与）"
+          data-explanation="<code>Create_ShapingInstruction</code>（<code>event-common-func.rosetta:L1697-L1744</code>）および <code>Qualify_Shaping</code>（<code>event-qualification-func.rosetta:L717-L748</code>）では、元取引の閉鎖（1枝）＋同一相手方の2件以上の有効取引＋全有効取引で同一の <code>executionDetails -> packageReference</code>（<code>listId</code> と全分割 ID の <code>componentId</code>）の付与が必須要件です。">
+          <div class="mapping-prompt">
+            演習 4：決済上限（<code>EUR 40M</code>）に従い、EUR 100M の FX Forward を同一の取引相手方のまま <code>40M / 40M / 20M</code> の3チケットに分割受渡（Shaping）する。<code>Qualify_Shaping</code> を真にする正規の構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Split の4枝（枝1: 元取引 0.0 閉鎖、枝2〜4: 同一相手方のまま 40M/40M/20M へ quantity＋derivedQuantity を按分し、共通の executionDetails -> packageReference を付与）">Split の4枝（枝1: 元取引 0.0 閉鎖、枝2〜4: 同一相手方のまま 40M/40M/20M へ quantity＋derivedQuantity を按分し、共通の executionDetails -> packageReference を付与）</option>
+              <option value="Split の3枝（40M/40M/20M のみ）を構成し、元取引は閉鎖せずに破棄し、各枝に partyChange を適用する">Split の3枝（40M/40M/20M のみ）を構成し、元取引は閉鎖せずに破棄し、各枝に partyChange を適用する</option>
+              <option value="単一取引のまま quantityChange(Increase) で 40M/40M/20M の3つの TradeLot を追加し、intent: Allocation を指定する">単一取引のまま quantityChange(Increase) で 40M/40M/20M の3つの TradeLot を追加し、intent: Allocation を指定する</option>
+              <option value="Split の4枝を構成するが、executionDetails -> packageReference は空にし、lotIdentifier だけ別々の値を設定する">Split の4枝を構成するが、executionDetails -> packageReference は空にし、lotIdentifier だけ別々の値を設定する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 5 -->
+        <div class="mapping-item"
+          data-answer="Split を使わず単一 Instruction に termsChange（新 SettlementPayout 期日）＋ quantityChange（新レート・derivedQuantity）を併記し、intent を ContractTermsAmendment（または未設定）とする"
+          data-explanation="元取引 ID を維持したまま契約条件を修正する場合は、<code>TermsChangeInstruction</code>（＋必要に応じて <code>QuantityChangeInstruction</code>）を単一 <code>PrimitiveInstruction</code> に指定します。<code>intent</code> が未設定または <code>ContractTermsAmendment</code> であり、残高ゼロ閉鎖でなければ <code>Qualify_Renegotiation</code>（<code>event-qualification-func.rosetta:L573-L590</code>）が真となります。">
+          <div class="mapping-prompt">
+            演習 5：既存の FX Forward について、元の取引識別子（UTI）を閉じずにそのまま維持した状態で、決済日の変更とレート条件の修正を契約変更（Amendment / Renegotiation）として記録し、<code>Qualify_Renegotiation</code> を真にしたい。正規の構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Split の2枝で元取引を閉鎖した上で、枝2に termsChange を入れ intent: Novation を設定する">Split の2枝で元取引を閉鎖した上で、枝2に termsChange を入れ intent: Novation を設定する</option>
+              <option value="Split を使わず単一 Instruction に termsChange（新 SettlementPayout 期日）＋ quantityChange（新レート・derivedQuantity）を併記し、intent を ContractTermsAmendment（または未設定）とする">Split を使わず単一 Instruction に termsChange（新 SettlementPayout 期日）＋ quantityChange（新レート・derivedQuantity）を併記し、intent を ContractTermsAmendment（または未設定）とする</option>
+              <option value="termsChange 単体で product・ancillaryParty・adjustment をすべて空にし、execution で上書きする">termsChange 単体で product・ancillaryParty・adjustment をすべて空にし、execution で上書きする</option>
+              <option value="transfer（UnscheduledTransfer, Renegotiation）のみを実行して product の条件を間接的に書き換える">transfer（UnscheduledTransfer, Renegotiation）のみを実行して product の条件を間接的に書き換える</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 7: Retrieval Practice Quiz -->
+    <section>
+      <h2>7. 実践演習②：記憶定着4択クイズ（Retrieval Practice）</h2>
+      <p>
+        上の本文を見ずに、一次ソースの型・制約・関数仕様を記憶から引き出して回答してください（選択肢をクリックすると即座にフィードバックが表示されます）。
+      </p>
+
+      <div class="quiz-container">
+        <!-- Q1: Correct = index 2 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>AssetFlowBase</code>（<code>product-common-settlement-type.rosetta:L21-L33</code>）では <code>quantity</code> は非負の <code>NonNegativeQuantity (1..1)</code> であり、<code>asset as Cash</code> のときは <code>quantity -> unit -> currency</code> が必須です。また <code>TransferBase</code>（<code>event-common-type.rosetta:L271-L274</code>）は <code>PartyReferencePayerReceiver</code>（当事者実体への直接参照）を用いて支払・受取方向を表します。">
+          <div class="quiz-q-title">
+            Q1. <code>TransferBase</code>・<code>AssetFlowBase</code>・<code>ScheduledTransfer</code> の一次ソース定義について正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">支払受取方向は抽象ロールを使い元本移動の金額は負数も許容する</button>
+            <button class="quiz-option-btn">元本受渡の区分は任意属性であり決済日も省略して構築が可能です</button>
+            <button class="quiz-option-btn">金額は非負が必須で当事者実体参照により支払と受取の方向を表す</button>
+            <button class="quiz-option-btn">資産が現金のときは数量単位に通貨でなく金融単位の指定が必須だ</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q2: Correct = index 0 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>Qualify_CashTransfer</code>（<code>event-qualification-func.rosetta:L113</code>）は <code>beforeTransfers count + transferInstructions count = afterTransfers count</code> を検査するため、1つの <code>TransferInstruction</code> に2通貨（2件の <code>TransferState</code>）を同梱すると <code>before + 1 &ne; before + 2</code> となり偽になります。また <code>ResolveTransfer</code> は <code>SettlementPayout</code> に未対応であり、<code>Create_Transfer</code> の <code>Settled</code> 自動遷移も証券貸借のみです。">
+          <div class="quiz-q-title">
+            Q2. <code>Create_Transfer</code> および <code>Qualify_CashTransfer</code> の一次ソース実装に関する説明として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">１命令に２通貨を同梱すると現金移動判定の件数式が不一致になる</button>
+            <button class="quiz-option-btn">為替決済を実行すると状態は自動で決済済みから満期へ遷移される</button>
+            <button class="quiz-option-btn">決済額計算関数が為替ペイアウトから２通貨の移動額を自動算出だ</button>
+            <button class="quiz-option-btn">決済履歴へ追加された移動情報はすべて自動で相殺済みへ更新する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q3: Correct = index 3 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="FX Swap で Near レッグの2通貨受渡が完了しても Far レッグが未決済で残るため、Near の <code>SettlementPayout</code> を <code>payoutReference</code> で指す <code>ScheduledTransfer</code> を <code>transferHistory</code> へ追記し、<code>TradeState</code> の状態（<code>Formed</code>）と <code>priceQuantity</code> は維持します。同一通貨単位を持つ FX Swap で <code>0.0</code> 置換を行うと Far レッグまでゼロ化されるため注意が必要です。">
+          <div class="quiz-q-title">
+            Q3. FX Swap の Near レッグ物理受渡が完了し、Far レッグが未決済で残っている時点の <code>TradeState</code> の管理として適切なものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">元本をゼロへ置換し取引状態を閉鎖へ更新してから新規取引を作る</button>
+            <button class="quiz-option-btn">期近の決済ペイアウトを条件変更で削除し決済履歴は空のまま保つ</button>
+            <button class="quiz-option-btn">決済履歴へ期近分を追記すると同時に期先分の数量もゼロへ減らす</button>
+            <button class="quiz-option-btn">期近ペイアウト参照の移動履歴を追記し取引状態と数量は維持する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q4: Correct = index 1 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>Qualify_Roll</code>（<code>event-qualification-func.rosetta:L688-L694</code>）は Repo ロールを前提としており、<code>before/open</code> 両方の <code>economicTerms -> collateral exists</code> と <code>open -> payout = before -> payout</code> を要求するため、担保を持たず <code>SettlementPayout</code> 内の <code>settlementDate</code> を書き換える無担保 FX Forward のロールでは <code>False</code> になります。">
+          <div class="quiz-q-title">
+            Q4. <code>Create_RollPrimitiveInstruction</code> および <code>Qualify_Roll</code> を FX Forward の期日延長へ適用する際の一次ソース上の確認点として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">ロール判定関数は担保が無くても決済日変更だけで常に真を返却だ</button>
+            <button class="quiz-option-btn">ロール判定は担保存在とペイアウト一致を要するため無担保は偽だ</button>
+            <button class="quiz-option-btn">期日延長は分割命令を使わずに当事者変更と決済命令のみで構築だ</button>
+            <button class="quiz-option-btn">標準関数は為替ペイアウト内の決済日と算出数量まで自動で更新だ</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q5: Correct = index 2 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>Create_ShapingInstruction</code>（<code>event-common-func.rosetta:L1697-L1744</code>）と <code>Qualify_Shaping</code>（<code>event-qualification-func.rosetta:L717-L748</code>）では、元取引を1枝で閉鎖し、同一相手方（<code>counterparty</code> 不変）の複数取引（2件以上）へ共通の <code>executionDetails -> packageReference</code>（<code>IdentifiedList</code>）を付与します。なお <code>SplitInstruction</code> に数量合計一致の型制約はありません。">
+          <div class="quiz-q-title">
+            Q5. <code>Create_ShapingInstruction</code> および <code>Qualify_Shaping</code> における分割受渡（Shaping）の仕様として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">分割後の各取引で相手方を別のファンドへ差し替えることが必須だ</button>
+            <button class="quiz-option-btn">元取引は閉鎖せずに残したまま分割分だけを追加ロットで管理する</button>
+            <button class="quiz-option-btn">元取引を閉鎖し同一相手方の複数取引へ共通パッケージ参照を付す</button>
+            <button class="quiz-option-btn">分割命令の型制約により分割前後の数量合計の一致が自動検証済み</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q6: Correct = index 0 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>TermsChangeInstruction</code>（<code>event-common-type.rosetta:L180-L186</code>）は <code>condition AtLeastOneOf</code> により <code>product</code>・<code>ancillaryParty</code>・<code>adjustment</code> のいずれかが必須です。<code>Qualify_Renegotiation</code>（<code>event-qualification-func.rosetta:L573-L590</code>）では元取引を閉じず（<code>closedState is absent</code>）、<code>intent</code> は未設定または <code>ContractTermsAmendment</code> を許容します。">
+          <div class="quiz-q-title">
+            Q6. <code>TermsChangeInstruction</code> と <code>Qualify_Renegotiation</code> の仕様として一次ソースと一致するものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">商品や付随当事者や調整区分のいずれかが必須で元取引は閉じない</button>
+            <button class="quiz-option-btn">条件変更では必ず元取引をゼロで閉鎖し分割命令で新取引を生成だ</button>
+            <button class="quiz-option-btn">インテントに契約条件変更を設定すると再交渉の判定が偽に変わる</button>
+            <button class="quiz-option-btn">条件変更命令の内部に為替レートと数量の配列を直接格納して更新</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer: Primary Source Recommendation & Agent Reminder -->
+    <footer class="lesson-footer">
+      <div class="callout">
+        <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>決済・条件変更・パッケージ参照の型定義</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-common-type.rosetta</code>（<code>TransferInstruction</code> L162、<code>TermsChangeInstruction</code> L180、<code>TransferState</code> / <code>Transfer</code> / <code>ScheduledTransfer</code> / <code>TransferBase</code> L243-L274、<code>ExecutionDetails</code> L492-L501）、<code>product-common-settlement-type.rosetta</code>（<code>AssetFlowBase</code> L21-L33、<code>PayoutBase</code> L65-L71、<code>SettlementBase</code> / <code>SettlementProvision</code> / <code>ShapingProvision</code> L365-L394）、<code>base-staticdata-identifier-type.rosetta</code>（<code>IdentifiedList</code> L28-L33）
+          </li>
+          <li>
+            <strong>決済・イベント関連の列挙型</strong>：<code>event-common-enum.rosetta</code>（<code>EventIntentEnum</code> L27-L50、<code>TransferStatusEnum</code> L66-L71、<code>ClosedStateEnum</code> L175-L182）、<code>product-common-settlement-enum.rosetta</code>（<code>ScheduledTransferEnum</code> L10-L19、<code>TransferSettlementEnum</code> L45-L49、<code>StandardSettlementStyleEnum</code> L51-L55）、<code>event-position-enum.rosetta</code>（<code>PositionStatusEnum</code> L4-L9）
+          </li>
+          <li>
+            <strong>イベント実行関数</strong>：<code>event-common-func.rosetta</code>（<code>CalculateTransfer</code> L635-L649、<code>Create_Transfer</code> L651-L672、<code>ResolveTransfer</code> L762-L790、<code>Create_TermsChange</code> L1021-L1050、<code>Create_RollPrimitiveInstruction</code> / <code>Create_RollTermChangeInstruction</code> L1466-L1531、<code>Create_CancellationPrimitiveInstruction</code> L1617-L1654、<code>Create_PairOffInstruction</code> L1656-L1695、<code>Create_ShapingInstruction</code> L1697-L1744、<code>Create_PackageExecutionDetails</code> L1965-L1976、<code>Create_TerminationInstruction</code> L2080-L2108、<code>PayoutObligationFulfillmentFromTrade</code> L2344-L2369）
+          </li>
+          <li>
+            <strong>イベント Qualification 関数</strong>：<code>event-qualification-func.rosetta</code>（<code>Qualify_Cancellation</code> L76-L97、<code>Qualify_CashTransfer</code> L99-L115、<code>Qualify_Renegotiation</code> L573-L590、<code>Qualify_Roll</code> L673-L695、<code>Qualify_Shaping</code> L717-L748）
+          </li>
+          <li>
+            <strong>検証済みテストデータ・サンプル JSON</strong>：<code>rosetta-source/src/main/resources/ingest/output/fpml-confirmation-to-trade-state/fpml-5-13-products-fx-derivatives/fx-ex08-fx-swap.json</code>、<code>resources/functions/repo-and-bond/roll-*.json</code>、<code>shaping-*.json</code>、<code>pair-off-output.json</code>、<code>on-demand-interest-payment-output.json</code>、<code>resources/functions/sec-lending/new-settlement-workflow-func-output.json</code>
+          </li>
+        </ul>
+      </div>
+
+      <div class="callout callout-mission">
+        <div class="callout-title">💬 講師（エージェント）への質問・次のステップ</div>
+        <p style="margin-bottom: 0;">
+          今回の内容（2通貨物理受渡の <code>ScheduledTransfer</code> 設計、<code>Qualify_CashTransfer</code> の件数制約、FX Swap の Near/Far 決済状態管理、<code>Roll</code> vs <code>Renegotiation</code>、<code>Shaping</code> の <code>packageReference</code> 設計など）について疑問点や実務データのマッピング相談があれば、いつでもチャットで質問してください。<br />
+          理解が固まったら、次は <strong>Phase 4・Lesson 0011（NDF / NDS のライフサイクル：Fixing 観測 <code>Observation</code> と <code>ResetInstruction</code> / <code>Create_Reset</code> による <code>resetHistory</code> 記録、約定レートと <code>resetValue</code> からの差金決済額算出、および決済通貨単一の <code>TransferInstruction</code> 生成）</strong> へ進みましょう。
+        </p>
+      </div>
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>

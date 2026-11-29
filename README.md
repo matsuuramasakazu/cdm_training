@@ -38,7 +38,8 @@
 │   ├── 0006-fx-vanilla-option-ndo-optionpayout.html
 │   ├── 0007-fx-asian-barrier-gap-options.html
 │   ├── 0008-synthetic-multi-forward-mapping.html
-│   └── 0009-lifecycle-foundation-and-cross-product-events.html
+│   ├── 0009-lifecycle-foundation-and-cross-product-events.html
+│   └── 0010-fx-spot-forward-swap-lifecycle.html
 ├── reference/                # 常時参照用リファレンスHTML
 │   ├── rosetta-reading-guide.html  # Rune DSL (.rosetta) 読解チートシート
 │   └── glossary.html               # 為替デリバティブ・CDM 対照用語集（検索フィルタ付き）
@@ -70,7 +71,8 @@
 | **Phase 3** | [`lessons/0007-fx-asian-barrier-gap-options.html`](./lessons/0007-fx-asian-barrier-gap-options.html) | 為替オプション② アジアン・バリア・ギャップ | 公開中 |
 | **Phase 3** | [`lessons/0008-synthetic-multi-forward-mapping.html`](./lessons/0008-synthetic-multi-forward-mapping.html) | シンセティック・マルチフォワードの複合マッピング設計 | 公開中 |
 | **Phase 4** | [`lessons/0009-lifecycle-foundation-and-cross-product-events.html`](./lessons/0009-lifecycle-foundation-and-cross-product-events.html) | ライフサイクルイベント共通基盤と横断イベント（約定・解約・Novation・Clearing） | 公開中 |
-| **Phase 4** | Lesson 0010 〜 0013 | 為替個別ライフサイクルイベント詳細（物理受渡・Roll・Shaping・Fixing Reset・オプション行使） | 予定 |
+| **Phase 4** | [`lessons/0010-fx-spot-forward-swap-lifecycle.html`](./lessons/0010-fx-spot-forward-swap-lifecycle.html) | FX Spot / Forward / Swap のライフサイクル（物理受渡・Near/Far 管理・Roll・Shaping） | 公開中 |
+| **Phase 4** | Lesson 0011 〜 0013 | 為替個別ライフサイクルイベント詳細（NDF/NDS Fixing Reset・為替オプション行使・バリア/アジアン） | 予定 |
 | **Phase 5** | Lesson 0014 | ISDA Master Agreement / CSA・適格担保・担保プロセス | 予定 |
 
 ---

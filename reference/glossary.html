@@ -12,14 +12,6 @@
       <a class="brand" href="../lessons/index.html">FINOS CDM FX Training</a>
       <div class="nav-links">
         <a href="../lessons/index.html">カリキュラム一覧</a>
-        <a href="../lessons/0001-cdm-top-down-overview.html">Lesson 0001</a>
-        <a href="../lessons/0002-trade-tradableproduct-party.html">Lesson 0002</a>
-        <a href="../lessons/0003-pricequantity-fx-rate-and-scoped-references.html">Lesson 0003</a>
-        <a href="../lessons/0004-fx-spot-forward-swap-settlementpayout.html">Lesson 0004</a>
-        <a href="../lessons/0005-ndf-nds-cashsettlementterms-fixing.html">Lesson 0005</a>
-        <a href="../lessons/0006-fx-vanilla-option-ndo-optionpayout.html">Lesson 0006</a>
-        <a href="../lessons/0007-fx-asian-barrier-gap-options.html">Lesson 0007</a>
-        <a href="../lessons/0008-synthetic-multi-forward-mapping.html">Lesson 0008</a>
         <a href="./rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
         <a href="./glossary.html" class="active">Reference: 用語集 (Glossary)</a>
       </div>
@@ -280,6 +272,24 @@
           <td><code>EventIntentEnum -> Clearing</code><br /><code>PartyRoleEnum -> ClearingOrganization</code><br /><code>Qualify_ClearedTrade</code> / <code>Qualify_OpenOfferClearedTrade</code></td>
           <td>相対（Bilateral）取引の間に中央清算機関（CCP：LCH ForexClear・JSCC 等）が入り、相手方信用リスクを集約するプロセス（FX では主に NDF 等が対象）。元の相対取引を <strong>Alpha</strong>（残高 <code>0</code> で閉鎖）、CCP 仲介後の「Party1 対 CCP」を <strong>Beta</strong>、「CCP 対 Party2」を <strong>Gamma</strong> と呼び、CDM では <code>Split</code> の3分岐（Beta/Gamma に <code>partyChange</code>＋新UTI＋<code>ClearingOrganization</code>、Alpha に <code>quantityChange(0.0)</code>）で表現する。最初から Alpha を経ずに CCP 相手で2本同時約定する方式は Open Offer と呼ぶ。</td>
           <td><span class="cite-badge">event-qualification-func.rosetta:L116-L137, L396-L415</span><br /><span class="cite-badge">clearing-func-input.json</span></td>
+        </tr>
+        <tr>
+          <td><strong>物理受渡決済・資金同時決済（PvP）・決済履歴</strong><br />Physical Settlement Transfer, PvP &amp; Transfer History</td>
+          <td><code>TransferInstruction</code> / <code>TransferState</code><br /><code>ScheduledTransfer</code> (<code>Principal</code>)<br /><code>TransferSettlementEnum -> PaymentVersusPayment</code></td>
+          <td>FX Spot / Forward / Swap の満期2通貨交換を <code>TradeState -> transferHistory</code> に記録する構造。各通貨につき1本の <code>ScheduledTransfer</code>（<code>transferType: Principal</code>、<code>asset: Cash</code>、非負 <code>quantity</code>、実体参照 <code>PartyReferencePayerReceiver</code>、元ペイアウトへの <code>payoutReference</code>）を生成し、進捗を <code>TransferStatusEnum</code>（<code>Pending</code> / <code>Instructed</code> / <code>Settled</code> / <code>Netted</code> / <code>Disputed</code>）で追跡する。PvP（CLS等）は契約側 <code>SettlementBase -> transferSettlementType</code> で指定。なお現行 <code>Qualify_CashTransfer</code> は1命令1件を前提とし、<code>ResolveTransfer</code> は <code>SettlementPayout</code> 未対応。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L162-L163, L243-L274</span><br /><span class="cite-badge">event-common-func.rosetta:L651-L672, L762-L790</span><br /><span class="cite-badge">product-common-settlement-type.rosetta:L21-L33, L365-L370</span></td>
+        </tr>
+        <tr>
+          <td><strong>期日延長（ロールオーバー）と条件変更（再交渉）</strong><br />FX Roll / Rollover &amp; Terms Change (Renegotiation)</td>
+          <td><code>Create_RollPrimitiveInstruction</code><br /><code>TermsChangeInstruction</code><br /><code>Qualify_Roll</code> / <code>Qualify_Renegotiation</code></td>
+          <td>期日延長（Roll）の標準パターンは <code>Split</code> 2枝（枝1：<code>Create_TerminationInstruction</code> で旧取引閉鎖、枝2：<code>quantityChange(Replace)</code>＋<code>termsChange</code> で新期日・新レート取引生成）。FX Forward では <code>SettlementPayout -> settlementTerms -> settlementDate</code> と <code>priceQuantity</code> の <code>derivedQuantity</code> を併せて更新する（現行 <code>Qualify_Roll</code> は担保存在を必須とする Repo 向け実装のため無担保 FX は偽）。元取引 ID を維持したまま条件修正する場合は <code>Split</code> を使わない <code>TermsChangeInstruction</code>（<code>Qualify_Renegotiation</code>）を用いる。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L180-L186</span><br /><span class="cite-badge">event-common-func.rosetta:L1021-L1050, L1466-L1531</span><br /><span class="cite-badge">event-qualification-func.rosetta:L573-L590, L673-L695</span></td>
+        </tr>
+        <tr>
+          <td><strong>分割受渡（シェーピング）と決済上限規定</strong><br />Shaping &amp; Shaping Provision</td>
+          <td><code>Create_ShapingInstruction</code><br /><code>Qualify_Shaping</code><br /><code>ShapingProvision -> shapeSchedule</code></td>
+          <td>1件の大口取引が決済上限（契約側 <code>SettlementProvision -> shapingProvisions -> shapeSchedule</code>）を超える場合に、<strong>同一当事者（Counterparty 不変）のまま</strong> 2件以上の小口チケットへ分割するイベント。<code>Split</code>（元取引閉鎖1枝＋分割後 N 枝）で構成し、全有効取引の <code>executionDetails -> packageReference</code> に同一の <code>IdentifiedList</code>（<code>listId</code>＋<code>componentId (2..*)</code>）を付与する。相手方が変わる <code>Allocation</code> とは異なり、相手方同一かつ共通パッケージ参照が <code>Qualify_Shaping</code> の必須条件。</td>
+          <td><span class="cite-badge">event-common-func.rosetta:L1697-L1744, L1965-L1976</span><br /><span class="cite-badge">event-qualification-func.rosetta:L717-L748</span><br /><span class="cite-badge">product-common-settlement-type.rosetta:L377, L390-L394</span></td>
         </tr>
         <tr>
           <td><strong>法的契約・担保規定</strong><br />Legal Agreement &amp; Collateral</td>
