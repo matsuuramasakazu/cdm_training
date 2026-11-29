@@ -276,6 +276,12 @@
           <td><span class="cite-badge">event-common-type.rosetta:L188-L196</span><br /><span class="cite-badge">event-common-func.rosetta:L887-L957</span><br /><span class="cite-badge">event-qualification-func.rosetta:L53-L74, L116-L137, L295-L312, L490-L514</span></td>
         </tr>
         <tr>
+          <td><strong>清算（中央清算）・Alpha / Beta / Gamma</strong><br />Central Clearing (CCP) &amp; Alpha / Beta / Gamma Trades</td>
+          <td><code>EventIntentEnum -> Clearing</code><br /><code>PartyRoleEnum -> ClearingOrganization</code><br /><code>Qualify_ClearedTrade</code> / <code>Qualify_OpenOfferClearedTrade</code></td>
+          <td>相対（Bilateral）取引の間に中央清算機関（CCP：LCH ForexClear・JSCC 等）が入り、相手方信用リスクを集約するプロセス（FX では主に NDF 等が対象）。元の相対取引を <strong>Alpha</strong>（残高 <code>0</code> で閉鎖）、CCP 仲介後の「Party1 対 CCP」を <strong>Beta</strong>、「CCP 対 Party2」を <strong>Gamma</strong> と呼び、CDM では <code>Split</code> の3分岐（Beta/Gamma に <code>partyChange</code>＋新UTI＋<code>ClearingOrganization</code>、Alpha に <code>quantityChange(0.0)</code>）で表現する。最初から Alpha を経ずに CCP 相手で2本同時約定する方式は Open Offer と呼ぶ。</td>
+          <td><span class="cite-badge">event-qualification-func.rosetta:L116-L137, L396-L415</span><br /><span class="cite-badge">clearing-func-input.json</span></td>
+        </tr>
+        <tr>
           <td><strong>法的契約・担保規定</strong><br />Legal Agreement &amp; Collateral</td>
           <td><code>LegalAgreement</code><br /><code>Collateral</code><br /><code>EligibleCollateralCriteria</code></td>
           <td>ISDA Master Agreement や CSA（Credit Support Annex）等の契約文書、および適格担保条件・担保管理条件を表すモデル群。</td>
