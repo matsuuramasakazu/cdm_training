@@ -292,6 +292,12 @@
           <td><span class="cite-badge">event-common-func.rosetta:L1697-L1744, L1965-L1976</span><br /><span class="cite-badge">event-qualification-func.rosetta:L717-L748</span><br /><span class="cite-badge">product-common-settlement-type.rosetta:L377, L390-L394</span></td>
         </tr>
         <tr>
+          <td><strong>ワークフロー遷移・訂正・取消（WorkflowStep）</strong><br />WorkflowStep Action (New / Correct / Cancel) &amp; Proposal Flow</td>
+          <td><code>WorkflowStep</code> / <code>ActionEnum</code><br /><code>Create_WorkflowStep</code><br /><code>Create_ProposedWorkflowStep</code> / <code>Create_AcceptedWorkflowStep*</code> / <code>Create_RejectedWorkflowStep</code></td>
+          <td>経済イベント（<code>BusinessEvent</code>）の外側で、記録管理（<code>New</code> / <code>Correct</code> / <code>Cancel</code>）と提案・承認・却下プロセスを管理する層。確定済み <code>businessEvent</code> の誤記訂正は <code>action: Correct</code>（訂正後 <code>businessEvent</code> あり）、誤登録の撤回は <code>action: Cancel</code>（<code>businessEvent</code> なし、後続遷移不可）で表す。未確定の <code>proposedEvent</code> に対しては <code>Correct</code> で修正でき、不成立は <code>rejected: True</code> で表す。</td>
+          <td><span class="cite-badge">event-workflow-type.rosetta:L37-L67</span><br /><span class="cite-badge">event-workflow-func.rosetta:L15-L221</span><br /><span class="cite-badge">event-common-enum.rosetta:L19-L22</span></td>
+        </tr>
+        <tr>
           <td><strong>法的契約・担保規定</strong><br />Legal Agreement &amp; Collateral</td>
           <td><code>LegalAgreement</code><br /><code>Collateral</code><br /><code>EligibleCollateralCriteria</code></td>
           <td>ISDA Master Agreement や CSA（Credit Support Annex）等の契約文書、および適格担保条件・担保管理条件を表すモデル群。</td>

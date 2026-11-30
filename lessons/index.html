@@ -385,19 +385,18 @@
               <span class="card-num">LESSON 0009</span>
               <span class="status-pill ready">公開中</span>
             </div>
-            <h3 class="card-title">ライフサイクルイベント共通基盤と横断イベント（約定・解約・Novation）</h3>
+            <h3 class="card-title">ライフサイクルイベント共通基盤と横断イベント（約定・解約・Novation・WorkflowStep）</h3>
             <p class="card-desc">
               <code>Create_BusinessEvent</code> / <code>Create_TradeState</code>
-              の11段階プリミティブ適用順序と、全商品共通の約定（<code>Execution</code> +
-              <code>ContractFormation</code>）、増額・一部/全解約（<code>QuantityChange</code>）、更改・配分・清算（<code>Split</code> +
-              <code>PartyChange</code>）および <code>Qualify_*</code> 関数を整理。
+              の11段階プリミティブ適用順序、全商品共通の約定・増額・解約・更改・配分・清算と <code>Qualify_*</code> 関数、および
+              <code>WorkflowStep</code> の <code>New</code> / <code>Correct</code> / <code>Cancel</code>・提案／承認／却下遷移を整理。
             </p>
           </div>
           <div class="card-tags">
             <code>PrimitiveInstruction</code>
             <code>Create_TradeState</code>
-            <code>QuantityChange</code>
             <code>Split / PartyChange</code>
+            <code>WorkflowStep / ActionEnum</code>
           </div>
         </a>
 

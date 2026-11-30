@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Lesson 0009: ライフサイクルイベント共通基盤と横断イベント（BusinessEvent / Instruction / PrimitiveInstruction / Create_TradeState、Execution + ContractFormation、QuantityChange、Split + PartyChange と Qualify_* 関数）</title>
+  <title>Lesson 0009: ライフサイクルイベント共通基盤と横断イベント（BusinessEvent / Instruction / PrimitiveInstruction / Create_TradeState、Execution + ContractFormation、QuantityChange、Split + PartyChange、Qualify_* 関数と WorkflowStep 遷移）</title>
   <link rel="stylesheet" href="../assets/style.css" />
 </head>
 
@@ -24,18 +24,18 @@
     <header class="lesson-header">
       <div class="lesson-meta">Phase 4 · Lesson 0009 · Lifecycle Foundation &amp; Cross-Product Business Events</div>
       <h1>ライフサイクルイベント共通基盤と横断イベント（<code>BusinessEvent</code> / <code>Instruction</code> /
-        <code>PrimitiveInstruction</code> / <code>Create_TradeState</code> の実行順序、約定・契約成立、増額・解約、更改・配分・清算と
-        <code>Qualify_*</code> 関数）
+        <code>PrimitiveInstruction</code> / <code>Create_TradeState</code> の実行順序、約定・契約成立、増額・解約、更改・配分・清算、<code>Qualify_*</code> 関数と
+        <code>WorkflowStep</code> の状態遷移）
       </h1>
       <p class="lesson-subtitle">
-        Phase 4（為替取引のライフサイクルイベント詳細）の導入として、すべての金融商品・為替デリバティブに共通する CDM イベント実行エンジン（<code>Create_BusinessEvent</code>・<code>Create_Split</code>・<code>Create_TradeState</code>）の適用順序と、横断的な基本イベント（約定 <code>Execution</code>、契約成立 <code>ContractFormation</code>、増額・一部解約・全解約 <code>QuantityChange</code>、更改・配分・清算 <code>Split</code> + <code>PartyChange</code>）および <code>Qualify_*</code> 関数の判定ロジックを、一次ソース（<code>event-common-type.rosetta</code>、<code>event-common-func.rosetta</code>、<code>event-qualification-func.rosetta</code>）に基づいて整理します。
+        Phase 4（為替取引のライフサイクルイベント詳細）の導入として、すべての金融商品・為替デリバティブに共通する CDM イベント実行エンジン（<code>Create_BusinessEvent</code>・<code>Create_Split</code>・<code>Create_TradeState</code>）の適用順序、横断的な基本イベント（約定 <code>Execution</code>、契約成立 <code>ContractFormation</code>、増額・一部解約・全解約 <code>QuantityChange</code>、更改・配分・清算 <code>Split</code> + <code>PartyChange</code>）、<code>Qualify_*</code> 関数の判定ロジック、および外側の業務プロセス・記録管理を担う <code>WorkflowStep</code>（<code>New</code> / <code>Correct</code> / <code>Cancel</code> と提案・承認・却下フロー）を一次ソース（<code>event-common-*.rosetta</code>、<code>event-qualification-func.rosetta</code>、<code>event-workflow-*.rosetta</code>）に基づいて整理します。
       </p>
     </header>
 
     <div class="callout callout-mission">
       <div class="callout-title">🎯 このレッスンの到達ゴール（Missionへの接続）</div>
       <p style="margin-bottom: 0;">
-        ① <code>BusinessEvent</code> → <code>Instruction</code> → <code>PrimitiveInstruction</code> の階層構造と 2つの必須制約（<code>ExclusiveSplitPrimitive</code>・<code>NewTrade</code>）、ならびに <code>Create_TradeState</code> の11段階パイプライン順序を追跡でき、② <strong>約定＋契約成立</strong>（<code>Executed</code> → <code>Formed</code>）、<strong>増額・一部/全解約</strong>（新 <code>TradeLot</code> 追加 vs 既存ロット更新、解約金 <code>UnscheduledTransfer</code>、および FX の <code>derivedQuantity</code> 整合性上の注意点）、<strong>更改・配分・清算</strong>（<code>Split</code> + <code>PartyChange</code> + 残高ゼロ閉鎖）の正規マッピングを設計でき、③ <code>Qualify_*</code> 関数における <code>intent</code> の要否（特に <code>intent is absent</code> を要求する関数の実コード仕様）を踏まえてイベントデータをレビューできるようになります。
+        ① <code>BusinessEvent</code> → <code>Instruction</code> → <code>PrimitiveInstruction</code> の階層構造と 2つの必須制約（<code>ExclusiveSplitPrimitive</code>・<code>NewTrade</code>）、ならびに <code>Create_TradeState</code> の11段階パイプライン順序を追跡でき、② <strong>約定＋契約成立</strong>（<code>Executed</code> → <code>Formed</code>）、<strong>増額・一部/全解約</strong>（新 <code>TradeLot</code> 追加 vs 既存ロット更新、解約金 <code>UnscheduledTransfer</code>、および FX の <code>derivedQuantity</code> 整合性上の注意点）、<strong>更改・配分・清算</strong>（<code>Split</code> + <code>PartyChange</code> + 残高ゼロ閉鎖）の正規マッピングを設計でき、③ <code>Qualify_*</code> 関数における <code>intent</code> の要否（特に <code>intent is absent</code> を要求する関数の実コード仕様）と、④ 外側の <strong><code>WorkflowStep</code> 層における <code>New</code> / <code>Correct</code> / <code>Cancel</code> および提案・承認・却下（<code>proposedEvent</code> / <code>rejected</code>）の遷移ルール</strong>を一次ソースに基づいて区別・レビューできるようになります。
       </p>
     </div>
 
@@ -821,11 +821,175 @@
       </div>
     </section>
 
-    <!-- Section 6: Interactive Mapping Exercise -->
+    <!-- Section 6: WorkflowStep Transitions (New / Correct / Cancel & Proposal Lifecycle) -->
     <section>
-      <h2>6. 実践演習①：FX ライフサイクル・マッピング設計演習</h2>
+      <h2>6. <code>WorkflowStep</code> の状態遷移と <code>action</code>（<code>New</code> / <code>Correct</code> / <code>Cancel</code>）・提案／承認／却下フロー</h2>
       <p>
-        実務で発生する FX 取引のライフサイクル事象を、一次ソース（<code>event-common-type.rosetta</code>・<code>event-common-func.rosetta</code>・<code>event-qualification-func.rosetta</code>）に適合する CDM 命令・構造へマッピングしてください。
+        Section 1〜5 で扱った <code>BusinessEvent</code> は「取引の経済的な状態遷移（<code>before</code> → <code>after</code>）」を表現する層でした。これに対し、CDM では業務プロセス（提案・承認・却下）やオペレーション上の記録管理（ブッキング誤記の訂正、存在しなかった誤約定の取消、タイムスタンプやメッセージ履歴の連鎖）を、<code>BusinessEvent</code> の外側にある直交レイヤー <strong><code>WorkflowStep</code></strong>（<code>event-workflow-type.rosetta</code> / <code>event-workflow-func.rosetta</code>）で管理します。
+      </p>
+
+      <h3>6-1. 2層の役割分担：経済的ライフサイクル変更（<code>BusinessEvent</code>） vs 記録・業務プロセス操作（<code>WorkflowStep</code>）</h3>
+      <p>
+        実務のデータ設計や規制報告（EMIR / CFTC / JFSA 等）で頻繁に混同されるのが、「契約上の変更・解約」と「システム記録上の訂正・取消」の区別です。CDM ではこれらを明確に別レイヤーで表現します。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 26%;">実務で起きる事象</th>
+            <th style="width: 22%;">担当レイヤー</th>
+            <th style="width: 52%;">CDM 上の正規表現と意味の違い</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>合意による契約条件・元本変更</strong><br />（増額・一部解約・満期延長等）</td>
+            <td><code>BusinessEvent</code> 層</td>
+            <td>新たな経済イベントとして <code>action: New</code> の <code>WorkflowStep</code> を起票し、内側に <code>QuantityChange</code> / <code>TermsChange</code> 等の <code>BusinessEvent</code> を格納する。</td>
+          </tr>
+          <tr>
+            <td><strong>ブッキング誤記の訂正</strong><br />（例：本来 50M を 99,999 と誤入力）</td>
+            <td><code>WorkflowStep</code> 層</td>
+            <td>契約自体は変わっていないため、<code>Create_WorkflowStep</code> で <strong><code>action: Correct</code></strong> とし、訂正後の正しい <code>businessEvent</code> と誤記ステップへの <code>previousWorkflowStep</code> 参照を持たせる。</td>
+          </tr>
+          <tr>
+            <td><strong>契約上の早期解約（Unwind）</strong><br />（有効な取引を途中で合意終了）</td>
+            <td><code>BusinessEvent</code> 層</td>
+            <td>新たな経済イベント（<code>action: New</code>）として <code>QuantityChange</code>（残高 <code>0</code> → <code>Terminated</code>）の <code>BusinessEvent</code> を生成する。</td>
+          </tr>
+          <tr>
+            <td><strong>誤登録イベント自体の取消</strong><br />（そもそも成立していない誤約定の撤回）</td>
+            <td><code>WorkflowStep</code> 層</td>
+            <td><code>Create_WorkflowStep</code> で <strong><code>action: Cancel</code></strong>、<strong><code>businessEvent</code> は空（absent）</strong> とし、<code>previousWorkflowStep</code> で取り消すステップを参照する。</td>
+          </tr>
+          <tr>
+            <td><strong>未確定の提案・相手方承認待ち・却下</strong><br />（清算提出、配分提示、更改依頼等）</td>
+            <td><code>WorkflowStep</code> 層</td>
+            <td>確定前の命令を <code>proposedEvent (EventInstruction)</code> に入れて起票し（<code>Create_ProposedWorkflowStep</code>）、相手方合意で <code>Create_AcceptedWorkflowStep*</code>（確定）、不成立で <code>Create_RejectedWorkflowStep</code>（<code>rejected: True</code>）へ遷移させる。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>6-2. 確定済みイベント（<code>businessEvent</code>）における <code>New</code> / <code>Correct</code> / <code>Cancel</code> の遷移ルール</h3>
+      <p>
+        確定済みの <code>BusinessEvent</code> を包む <code>WorkflowStep</code> の生成・訂正・取消は、すべて <strong><code>Create_WorkflowStep</code></strong>（<code>event-workflow-func.rosetta:L15-L66</code>）の4つの <code>condition</code> によって厳密に制御されています。
+      </p>
+
+      <div class="code-header">
+        <span>event-common-enum.rosetta (L19-L22), event-workflow-type.rosetta (L37-L66), event-workflow-func.rosetta (L15-L43)</span>
+      </div>
+      <pre><code><span class="kw">enum</span> <span class="ty">ActionEnum</span>:
+    New     <span class="cm">// 新規イベント（通常 eventIdentifier の version = 1）</span>
+    Correct <span class="cm">// 直前イベント記録の訂正（version &gt; 1）</span>
+    Cancel  <span class="cm">// 直前イベント記録の取消（version &gt; 1）</span>
+
+<span class="kw">func</span> Create_WorkflowStep:
+    <span class="kw">inputs</span>:
+        ...
+        previousWorkflowStep <span class="ty">WorkflowStep</span> (0..1)
+        action <span class="ty">ActionEnum</span> (1..1)
+        businessEvent <span class="ty">BusinessEvent</span> (0..1) <span class="cm">// New / Correct では指定、Cancel では空（absent）</span>
+    <span class="kw">output</span>:
+        workflowStep <span class="ty">WorkflowStep</span> (1..1)
+
+    <span class="cd">condition</span> PreviousBusinessEventExists: <span class="cm">// 直前ステップには確定済み businessEvent が必須</span>
+        <span class="kw">if</span> previousWorkflowStep <span class="kw">exists</span>
+        <span class="kw">then</span> previousWorkflowStep -> businessEvent <span class="kw">exists</span>
+
+    <span class="cd">condition</span> ActionEnumChange: <span class="cm">// New / Correct からは New / Correct / Cancel のいずれかへ遷移可</span>
+        <span class="kw">if</span> (previousWorkflowStep -> action = ActionEnum -> New <span class="kw">or</span> previousWorkflowStep -> action = ActionEnum -> Correct)
+        <span class="kw">then</span> (action = ActionEnum -> New <span class="kw">or</span> action = ActionEnum -> Correct <span class="kw">or</span> action = ActionEnum -> Cancel)
+
+    <span class="cd">condition</span> CancelledPreviousStep: <span class="cm">// Cancel 済みステップを直前参照に指定して後続を作ることは禁止</span>
+        previousWorkflowStep -> action &lt;&gt; ActionEnum -> Cancel
+
+    <span class="cd">condition</span> NewAction: <span class="cm">// 直前ステップが無い（初回）ときは New のみ許可</span>
+        <span class="kw">if</span> (previousWorkflowStep <span class="kw">is absent</span> <span class="kw">or</span> previousWorkflowStep -> action <span class="kw">is absent</span>)
+        <span class="kw">then</span> (action = ActionEnum -> New)</code></pre>
+
+      <p>
+        検証済みテストデータ（<code>functions/workflow-step/correction/correction-func.md</code> および <code>cancellation/cancellation-func-output.json</code>）で確認できる代表的な流れは次の2つです。
+      </p>
+      <ul>
+        <li><strong>訂正フロー（<code>New</code> → <code>Correct</code>）</strong>：数量 <code>99,999</code> と誤入力した Step 1（<code>action: New</code>、<code>businessEvent</code> あり）に対し、Step 2 で <code>action: Correct</code>、<code>previousWorkflowStep</code> に Step 1 の参照を設定し、正しい数量 <code>50,000,000</code> の <code>businessEvent</code> を格納します。さらに誤りがあれば <code>Correct</code> → <code>Correct</code> や <code>Correct</code> → <code>Cancel</code> へも遷移可能です。</li>
+        <li><strong>取消フロー（<code>New</code> → <code>Cancel</code>、必要なら独立した新 <code>New</code>）</strong>：存在しなかった誤約定の Step 1（<code>action: New</code>）に対し、Step 2 で <code>action: Cancel</code>、<code>previousWorkflowStep</code> に Step 1 の参照を設定し、<strong><code>businessEvent</code> は空（absent）</strong>にします（<code>cancellation-func-output.json:L658-L679</code>）。<code>condition CancelledPreviousStep</code>（<code>L37-L38</code>）により <code>Cancel</code> ステップの後ろには繋げないため、その後に正しい別取引を記録する場合は <code>previousWorkflowStep</code> を持たない新しい Step 3（<code>action: New</code>）として起票します。</li>
+      </ul>
+
+      <h3>6-3. 提案中イベント（<code>proposedEvent</code>）のワークフロー遷移（提案・訂正・却下・承認）</h3>
+      <p>
+        一方、まだ当事者間で合意・確定していない段階では、<code>businessEvent</code> の代わりに <strong><code>proposedEvent (EventInstruction)</code></strong> を使って提案〜承認のワークフローを回します（<code>event-workflow-func.rosetta:L68-L221</code>）。確定済みステップとの重要な違いは、<strong>提案中のステップに対しては <code>Correct</code>（提案の修正）は可能だが <code>Cancel</code> は使えず、不成立は <code>rejected = True</code>（却下）で表す</strong>点です。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 20%;">業務操作</th>
+            <th style="width: 21%;">遷移元の状態</th>
+            <th style="width: 25%;">使用関数（<code>event-workflow-func.rosetta</code>）</th>
+            <th style="width: 34%;">生成される <code>WorkflowStep</code> と主な制約</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>① 新規確定（<code>New</code>）</strong></td>
+            <td>なし、または確定済み（<code>New</code> / <code>Correct</code>）</td>
+            <td><code>Create_WorkflowStep</code><br /><span class="cite-badge">L15-L66</span></td>
+            <td><code>action: New</code> ＋ <code>businessEvent</code>（＋ 継続イベント時は <code>previousWorkflowStep</code>）。</td>
+          </tr>
+          <tr>
+            <td><strong>② 確定記録の訂正（<code>Correct</code>）</strong></td>
+            <td>確定済み（<code>businessEvent</code> あり、<code>New</code> / <code>Correct</code>）</td>
+            <td><code>Create_WorkflowStep</code><br /><span class="cite-badge">L15-L66</span></td>
+            <td><code>action: Correct</code> ＋ 訂正後の <code>businessEvent</code> ＋ <code>previousWorkflowStep</code>。</td>
+          </tr>
+          <tr>
+            <td><strong>③ 確定記録の取消（<code>Cancel</code>）</strong></td>
+            <td>確定済み（<code>businessEvent</code> あり、<code>New</code> / <code>Correct</code>）</td>
+            <td><code>Create_WorkflowStep</code><br /><span class="cite-badge">L15-L66</span></td>
+            <td><code>action: Cancel</code> ＋ <strong><code>businessEvent</code> なし（absent）</strong> ＋ <code>previousWorkflowStep</code>。これ以降の後続遷移は不可。</td>
+          </tr>
+          <tr>
+            <td><strong>④ 新規提案（<code>Proposed</code>）</strong></td>
+            <td>なし、または確定済み（<code>businessEvent</code> あり）</td>
+            <td><code>Create_ProposedWorkflowStep</code><br /><span class="cite-badge">L146-L193</span></td>
+            <td><code>action: New</code>（<code>condition NewAction</code>, L165-L167）＋ <code>proposedEvent</code>（＋ 任意の <code>approval</code>）。</td>
+          </tr>
+          <tr>
+            <td><strong>⑤ 提案中の訂正（<code>Correct</code>）</strong></td>
+            <td>提案中（<code>proposedEvent</code> あり、<code>New</code> / <code>Correct</code>）</td>
+            <td><code>Create_ProposedWorkflowStep</code><br /><span class="cite-badge">L146-L193</span></td>
+            <td><code>action: Correct</code> のみ許可（<code>condition CorrectAction</code>, L161-L163）＋ 訂正後 <code>proposedEvent</code> ＋ <code>previousWorkflowStep</code>。</td>
+          </tr>
+          <tr>
+            <td><strong>⑥ 提案の却下（<code>Rejected</code>）</strong></td>
+            <td>提案中（<code>proposedEvent</code> あり）</td>
+            <td><code>Create_RejectedWorkflowStep</code><br /><span class="cite-badge">L195-L221</span></td>
+            <td><code>rejected: True</code> ＋ <code>previousWorkflowStep</code>（<code>condition ProposedEventExists</code>, L205-L206）。</td>
+          </tr>
+          <tr>
+            <td><strong>⑦ 提案の承認・確定（<code>Accepted</code>）</strong></td>
+            <td>提案中（<code>proposedEvent</code> あり、未取消・未却下）</td>
+            <td><code>Create_AcceptedWorkflowStep</code> / <code>Create_AcceptedWorkflowStepFromInstruction</code><br /><span class="cite-badge">L68-L144</span></td>
+            <td><code>proposedEvent</code> を実行して得た <code>businessEvent</code> ＋ <code>previousWorkflowStep</code>。直前が <code>action = Cancel</code> または <code>rejected = True</code> の場合は承認不可（L84-L88, L121-L125）。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">⚠️ 一次ソース検証上の注意点：<code>WorkflowStep</code> の <code>Cancel</code>・<code>version</code>・<code>nextEvent</code> の扱い</div>
+        <p style="margin-bottom: 0;">
+          1. <strong><code>WorkflowStep</code> の2つの <code>condition</code> の競合</strong>：<code>event-workflow-type.rosetta:L58-L63</code> の <code>condition WorkflowStepStatus</code> は <code>previousWorkflowStep exists and action = ActionEnum -> Cancel</code> により <code>businessEvent</code> が空の取消ステップを明示的に許容しています（<code>cancellation-func-output.json:L658-L679</code> でも <code>businessEvent</code> は省略されています）。一方、直下の <code>condition CounterpartyPositionBusinessEventOrBusinessEventOrProposedEventChoice</code>（<code>L65-L66</code>）は <code>required choice counterpartyPositionBusinessEvent, businessEvent, proposedEvent</code> と定義されているため、<code>Cancel</code> ステップ（3属性すべて空）に対して型バリデーションをそのまま適用すると後者の条件と衝突する点に留意してください。<br />
+          2. <strong><code>eventIdentifier -> version</code> の運用差</strong>：<code>ActionEnum</code>（<code>event-common-enum.rosetta:L20-L22</code>）の定義コメントでは <code>New</code> が <code>version = 1</code>、<code>Correct</code> / <code>Cancel</code> が <code>version &gt; 1</code> と説明されていますが、検証済みテストデータ（<code>correction-func-output.json</code>・<code>cancellation-func-output.json</code>）では <code>eventIdentifier</code> に連番の別 ID（<code>id-1</code>, <code>id-2</code>）を付与して <code>version</code> を省略しており、<code>Create_WorkflowStep</code> 内にも <code>version</code> を強制する <code>condition</code> はありません。実務システムで規制報告等と連携する際は、自社・提出先の規約に沿って <code>eventIdentifier</code> の <code>version</code> 採番ルールを明確に決める必要があります。<br />
+          3. <strong><code>nextEvent</code>（任意属性）と <code>proposedEvent</code> の違い</strong>：<code>WorkflowStep -> nextEvent</code>（<code>event-workflow-type.rosetta:L48</code>）は、<code>Create_*WorkflowStep</code> 関数の入力引数には含まれず、実質的には FpML の <code>intentToClear</code> / <code>intentToAllocate</code> を <code>nextEvent -> intent</code>（<code>instruction</code> なし）へ写像する後続予定ヒント用の任意属性です（<code>ingest-fpml-confirmation-workflowstep-func.rosetta:L91-L109</code>）。承認・却下を伴う通常の提案ワークフローでは <code>nextEvent</code> ではなく <code>proposedEvent</code> を使用します。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 7: Interactive Mapping Exercise -->
+    <section>
+      <h2>7. 実践演習①：FX ライフサイクル・マッピング設計演習</h2>
+      <p>
+        実務で発生する FX 取引のライフサイクル事象を、一次ソース（<code>event-common-type.rosetta</code>・<code>event-common-func.rosetta</code>・<code>event-qualification-func.rosetta</code>・<code>event-workflow-func.rosetta</code>）に適合する CDM 命令・構造へマッピングしてください。
       </p>
 
       <div class="exercise-box">
@@ -928,12 +1092,32 @@
           </div>
           <div class="feedback-msg"></div>
         </div>
+
+        <!-- Mapping 6 -->
+        <div class="mapping-item"
+          data-answer="Create_WorkflowStep で action: Cancel、businessEvent は空（absent）、previousWorkflowStep に誤約定ステップを参照させる"
+          data-explanation="そもそも成立していない誤約定記録の撤回は、契約上の早期解約（<code>QuantityChange</code> による <code>Termination</code>）ではなく、<code>WorkflowStep</code> 層の <code>action: Cancel</code> で表します。<code>Create_WorkflowStep</code>（<code>event-workflow-func.rosetta:L15-L66</code>）の仕様どおり、<code>businessEvent</code> は空（absent）とし、<code>previousWorkflowStep</code> で取消対象の確定済みステップを参照します（検証済み例：<code>cancellation-func-output.json:L658-L679</code>）。">
+          <div class="mapping-prompt">
+            演習 6：バックオフィスの操作ミスにより、実際には成立していない FX Forward の約定（<code>WorkflowStep</code>：<code>action: New</code>、<code>businessEvent</code> 確定済み）が誤って登録された。この記録を取り消す正規の CDM 表現は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Create_WorkflowStep で action: Cancel、businessEvent は空（absent）、previousWorkflowStep に誤約定ステップを参照させる">Create_WorkflowStep で action: Cancel、businessEvent は空（absent）、previousWorkflowStep に誤約定ステップを参照させる</option>
+              <option value="Create_WorkflowStep で action: New とし、内側の BusinessEvent に QuantityChange（Replace 0.0）を設定して Termination とする">Create_WorkflowStep で action: New とし、内側の BusinessEvent に QuantityChange（Replace 0.0）を設定して Termination とする</option>
+              <option value="Create_RejectedWorkflowStep を呼び出し、誤約定ステップを参照して rejected: True を設定する">Create_RejectedWorkflowStep を呼び出し、誤約定ステップを参照して rejected: True を設定する</option>
+              <option value="Create_WorkflowStep で action: Cancel とし、内側の businessEvent に数量 0.0 へ変更した TradeState を必須で格納する">Create_WorkflowStep で action: Cancel とし、内側の businessEvent に数量 0.0 へ変更した TradeState を必須で格納する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
       </div>
     </section>
 
-    <!-- Section 7: Retrieval Practice Quiz -->
+    <!-- Section 8: Retrieval Practice Quiz -->
     <section>
-      <h2>7. 実践演習②：記憶定着4択クイズ（Retrieval Practice）</h2>
+      <h2>8. 実践演習②：記憶定着4択クイズ（Retrieval Practice）</h2>
       <p>
         上の解説を見ずに、一次ソースの定義と実行順序を記憶から引き出して回答してください（選択肢をクリックすると即座にフィードバックが表示されます）。
       </p>
@@ -1028,6 +1212,36 @@
           </div>
           <div class="feedback-msg"></div>
         </div>
+
+        <!-- Q7: Correct = index 0 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>Create_WorkflowStep</code>（<code>event-workflow-func.rosetta:L15-L43</code>）では、<code>condition PreviousBusinessEventExists</code> により直前ステップの <code>businessEvent</code> 存在が必須で、<code>condition CancelledPreviousStep</code> により <code>Cancel</code> ステップの後ろへの後続遷移は禁止されています。また <code>Cancel</code> ステップ自体の <code>businessEvent</code> は空（absent）とします（<code>cancellation-func-output.json:L658-L679</code>）。">
+          <div class="quiz-q-title">
+            Q7. <code>Create_WorkflowStep</code> を用いて <code>action = Cancel</code>（確定記録の取消）を作成する際の一次ソース上の仕様として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">直前は確定イベント必須で取消後の後続遷移は不可かつ本体は空欄</button>
+            <button class="quiz-option-btn">提案中のステップに対しても取消アクションで直接撤回が可能です</button>
+            <button class="quiz-option-btn">取消ステップの中に数量をゼロへ更新した経済イベントを必ず含む</button>
+            <button class="quiz-option-btn">取消ステップを直前参照に指定して訂正ステップへ再遷移ができる</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q8: Correct = index 2 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="提案中ステップ（<code>proposedEvent</code> あり）に対しては、<code>Create_ProposedWorkflowStep</code>（<code>event-workflow-func.rosetta:L161-L163</code>）の <code>condition CorrectAction</code> により <code>action = Correct</code> で提案内容を訂正できます。一方、提案を不成立にする場合は <code>Create_RejectedWorkflowStep</code>（<code>L195-L221</code>）で <code>rejected = True</code> を設定し、<code>rejected = True</code> となった提案は承認関数（<code>L87-L88</code>）で確定できません。">
+          <div class="quiz-q-title">
+            Q8. 未確定の提案ステップ（<code>proposedEvent</code> を持つ <code>WorkflowStep</code>）に対する状態遷移として一次ソースと一致するものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">提案中の内容を不成立にする際は取消アクションを必ず設定します</button>
+            <button class="quiz-option-btn">提案中の内容は一度起票すると訂正ができず新規起票のみ許される</button>
+            <button class="quiz-option-btn">提案中は訂正アクションで修正でき不成立は却下フラグで表現する</button>
+            <button class="quiz-option-btn">却下フラグが真になった提案であっても承認関数で確定へ遷移可能</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
       </div>
     </section>
 
@@ -1037,19 +1251,22 @@
         <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
         <ul style="margin-bottom: 0;">
           <li>
-            <strong>イベント基本型と制約（<code>BusinessEvent</code>・<code>Instruction</code>・<code>PrimitiveInstruction</code>・<code>ExecutionInstruction</code>・<code>ContractFormationInstruction</code>・<code>QuantityChangeInstruction</code>・<code>SplitInstruction</code>・<code>PartyChangeInstruction</code>・<code>State</code>・<code>ClosedState</code>）</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-common-type.rosetta</code>（L25-L69, L113-L127, L165-L242, L780-L785）および <code>event-workflow-type.rosetta</code>（L72-L85）
+            <strong>イベント基本型と制約（<code>BusinessEvent</code>・<code>Instruction</code>・<code>PrimitiveInstruction</code>・<code>ExecutionInstruction</code>・<code>ContractFormationInstruction</code>・<code>QuantityChangeInstruction</code>・<code>SplitInstruction</code>・<code>PartyChangeInstruction</code>・<code>State</code>・<code>ClosedState</code>・<code>WorkflowStep</code>）</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-common-type.rosetta</code>（L25-L69, L113-L127, L165-L242, L780-L785）および <code>event-workflow-type.rosetta</code>（L37-L85）
           </li>
           <li>
-            <strong>イベント列挙型（<code>EventIntentEnum</code>・<code>ClosedStateEnum</code>・<code>PositionStatusEnum</code>・<code>QuantityChangeDirectionEnum</code>）</strong>：<code>event-common-enum.rosetta</code>（L27-L50, L175-L182）、<code>event-position-enum.rosetta</code>（L4-L9）、<code>base-math-enum.rosetta</code>（L124-L127）
+            <strong>イベント列挙型（<code>ActionEnum</code>・<code>EventIntentEnum</code>・<code>ClosedStateEnum</code>・<code>PositionStatusEnum</code>・<code>QuantityChangeDirectionEnum</code>）</strong>：<code>event-common-enum.rosetta</code>（L19-L50, L175-L182）、<code>event-position-enum.rosetta</code>（L4-L9）、<code>base-math-enum.rosetta</code>（L124-L127）
           </li>
           <li>
             <strong>イベント実行関数（<code>Create_BusinessEvent</code>・<code>Create_TradeState</code>・<code>Create_Execution</code>・<code>Create_ContractFormation</code>・<code>Create_QuantityChange</code>・<code>Create_Split</code>・<code>Create_PartyChange</code>）</strong>：<code>event-common-func.rosetta</code>（L25-L80, L441-L496, L887-L1020, L2110-L2250）および <code>product-common-settlement-func.rosetta</code>（L8-L191）
           </li>
           <li>
+            <strong>ワークフロー遷移関数（<code>Create_WorkflowStep</code>・<code>Create_ProposedWorkflowStep</code>・<code>Create_AcceptedWorkflowStep*</code>・<code>Create_RejectedWorkflowStep</code>）</strong>：<code>event-workflow-func.rosetta</code>（L15-L228）
+          </li>
+          <li>
             <strong>イベント Qualification 関数（全35件）</strong>：<code>event-qualification-func.rosetta</code>（<code>Qualify_Allocation</code> L53、<code>Qualify_ClearedTrade</code> L116、<code>Qualify_ContractFormation</code> L148、<code>Qualify_Execution</code> L185、<code>Qualify_Increase</code> L241、<code>Qualify_Novation</code> L295、<code>Qualify_PartialNovation</code> L490、<code>Qualify_PartialTermination</code> L516、<code>Qualify_Termination</code> L841）
           </li>
           <li>
-            <strong>検証済み入出力 JSON テストデータ</strong>：<code>rosetta-source/src/main/resources/functions/business-event/</code> 配下の <code>execution/execution-fx-forward-func-*.json</code>、<code>contract-formation/contract-formation-fx-forward-func-*.json</code>、<code>quantity-change/</code>、<code>novation/</code>、<code>clearing/</code>、<code>allocation/</code>
+            <strong>検証済み入出力 JSON テストデータ</strong>：<code>rosetta-source/src/main/resources/functions/business-event/</code> 配下の <code>execution/execution-fx-forward-func-*.json</code>、<code>contract-formation/contract-formation-fx-forward-func-*.json</code>、<code>quantity-change/</code>、<code>novation/</code>、<code>clearing/</code>、<code>allocation/</code>、および <code>functions/workflow-step/</code> 配下の <code>correction/</code>・<code>cancellation/</code>
           </li>
         </ul>
       </div>
@@ -1057,7 +1274,7 @@
       <div class="callout callout-mission">
         <div class="callout-title">💬 講師（エージェント）への質問・次のステップ</div>
         <p style="margin-bottom: 0;">
-          今回の内容（<code>Create_TradeState</code> の11段階実行順序、<code>QuantityChange</code> における新 <code>TradeLot</code> 追加と FX <code>derivedQuantity</code> の整合性、<code>Split + PartyChange</code> の分岐設計、<code>Qualify_*</code> 関数における <code>intent is absent</code> 仕様など）について疑問点や実務データのマッピング相談があれば、いつでもチャットで質問してください。<br />
+          今回の内容（<code>Create_TradeState</code> の11段階実行順序、<code>QuantityChange</code> における新 <code>TradeLot</code> 追加と FX <code>derivedQuantity</code> の整合性、<code>Split + PartyChange</code> の分岐設計、<code>Qualify_*</code> 関数における <code>intent is absent</code> 仕様、および <code>WorkflowStep</code> の <code>New</code> / <code>Correct</code> / <code>Cancel</code>・提案／承認／却下遷移など）について疑問点や実務データのマッピング相談があれば、いつでもチャットで質問してください。<br />
           理解が固まったら、次は <strong>Phase 4・Lesson 0010（FX Spot / Forward / Swap のライフサイクル：2通貨の物理受渡決済 <code>TransferInstruction</code> / <code>transferHistory</code>、期日延長 <code>Create_RollPrimitiveInstruction</code>、分割受渡 <code>Create_ShapingInstruction</code>、FX Swap の Near/Far レッグ決済状態管理）</strong> へ進みましょう。
         </p>
       </div>
