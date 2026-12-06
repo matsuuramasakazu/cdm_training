@@ -180,8 +180,20 @@
         <tr>
           <td><strong>市場観測とリセット（Fixing確定履歴）</strong><br />Observation &amp; Reset</td>
           <td><code>Observation</code><br /><code>Reset</code><br /><code>TradeState -> resetHistory</code></td>
-          <td>フィキシング日に観測された市場レート（<code>Observation -> observedValue</code>）と、それに基づき契約上で確定したフィキシング値（<code>Reset -> resetValue</code>）。NDFでは約定時の <code>tradeLot -> priceQuantity</code> を上書きせず、<code>TradeState -> resetHistory</code> に追記する。</td>
+          <td><code>Observation</code> は取引から独立した <code>[rootType]</code> で、市場レートや価格の観測値（<code>observedValue</code>, <code>observationIdentifier</code>）を保持する。<code>Reset</code>（<code>TradeState -> resetHistory</code>）は契約上で確定したリセット値 <code>resetValue (1..1)</code>・<code>resetDate (1..1)</code> と監査証跡 <code>observations (1..*)</code> への参照を束ね、<code>observations count &gt; 1</code> のときは <code>averagingMethodology</code> が必須（<code>condition AveragingMethodologyExists</code>）。約定時の <code>tradeLot -> priceQuantity</code> を上書きせず <code>resetHistory</code> に追記し、<code>transferHistory</code> とは 1 対 1 に対応しないため分離されている（<code>docs/event-model.md:L614-L622</code>）。また離散イベント専用の <code>observationHistory</code>（<code>ObservationEvent</code>）とも区別される。</td>
           <td><span class="cite-badge">observable-event-type.rosetta:L102-L114</span><br /><span class="cite-badge">event-common-type.rosetta:L203, L223-L234</span></td>
+        </tr>
+        <tr>
+          <td><strong>離散イベント観測履歴</strong><br />Observation History (Credit Event / Corporate Action)</td>
+          <td><code>ObservationEvent</code><br /><code>CreditEvent</code> / <code>CorporateAction</code><br /><code>TradeState -> observationHistory</code></td>
+          <td><code>TradeState -> observationHistory</code> に格納される、取引に影響する離散イベントの観測記録。<code>ObservationEvent</code> 型は <code>creditEvent</code>（<code>CreditEvent</code>）または <code>corporateAction</code>（<code>CorporateAction</code>）の排他選択（<code>condition: one-of</code>）に限定されており、為替レートや金利などの市場数値（<code>Observation</code> → <code>resetHistory</code> から参照）は格納しない。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L205, L216-L221, L526-L556</span></td>
+        </tr>
+        <tr>
+          <td><strong>時価評価履歴</strong><br />Valuation History</td>
+          <td><code>Valuation</code><br /><code>TradeState -> valuationHistory</code><br /><code>condition ValuationType</code></td>
+          <td><code>TradeState -> valuationHistory</code> に格納される時価評価（<code>amount</code>, <code>timestamp</code>, <code>scope</code>, <code>delta</code> 等）の記録。<code>condition ValuationType</code> により、評価方式は内部計算（<code>method: ValuationTypeEnum</code>）または外部提供（<code>source: ValuationSourceEnum</code>）のどちらか一方のみを選択する排他制約を持つ。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L206, L282-L293</span></td>
         </tr>
         <tr>
           <td><strong>オプション・ペイアウト（為替オプション各種）</strong><br />Option Payout</td>
@@ -275,9 +287,9 @@
         </tr>
         <tr>
           <td><strong>物理受渡決済・資金同時決済（PvP）・決済履歴</strong><br />Physical Settlement Transfer, PvP &amp; Transfer History</td>
-          <td><code>TransferInstruction</code> / <code>TransferState</code><br /><code>ScheduledTransfer</code> (<code>Principal</code>)<br /><code>TransferSettlementEnum -> PaymentVersusPayment</code></td>
-          <td>FX Spot / Forward / Swap の満期2通貨交換を <code>TradeState -> transferHistory</code> に記録する構造。各通貨につき1本の <code>ScheduledTransfer</code>（<code>transferType: Principal</code>、<code>asset: Cash</code>、非負 <code>quantity</code>、実体参照 <code>PartyReferencePayerReceiver</code>、元ペイアウトへの <code>payoutReference</code>）を生成し、進捗を <code>TransferStatusEnum</code>（<code>Pending</code> / <code>Instructed</code> / <code>Settled</code> / <code>Netted</code> / <code>Disputed</code>）で追跡する。PvP（CLS等）は契約側 <code>SettlementBase -> transferSettlementType</code> で指定。なお現行 <code>Qualify_CashTransfer</code> は1命令1件を前提とし、<code>ResolveTransfer</code> は <code>SettlementPayout</code> 未対応。</td>
-          <td><span class="cite-badge">event-common-type.rosetta:L162-L163, L243-L274</span><br /><span class="cite-badge">event-common-func.rosetta:L651-L672, L762-L790</span><br /><span class="cite-badge">product-common-settlement-type.rosetta:L21-L33, L365-L370</span></td>
+          <td><code>TransferInstruction</code> / <code>TransferState</code><br /><code>ScheduledTransfer</code> / <code>UnscheduledTransfer</code> / <code>ContingentTransfer</code><br /><code>TransferSettlementEnum -> PaymentVersusPayment</code></td>
+          <td>当事者間の資産移転と決済進捗を <code>TradeState -> transferHistory</code> に記録する構造。<code>choice Transfer</code> により定期決済（<code>ScheduledTransfer</code>）、プレミアム等の随時移転（<code>UnscheduledTransfer</code>）、権利行使やイベント起因の条件付移転（<code>ContingentTransfer</code>）の3種に分かれ、FX Spot / Forward / Swap の満期2通貨交換では各通貨につき1本の <code>ScheduledTransfer</code>（<code>transferType: Principal</code>、<code>asset: Cash</code>、非負 <code>quantity</code>、実体参照 <code>PartyReferencePayerReceiver</code>、元ペイアウトへの <code>payoutReference</code>）を生成して <code>TransferStatusEnum</code>（<code>Pending</code> / <code>Instructed</code> / <code>Settled</code> / <code>Netted</code> / <code>Disputed</code>）で追跡する。Reset と Transfer は 1 対 1 に対応しないため <code>resetHistory</code> とは分離されている。PvP（CLS等）は契約側 <code>SettlementBase -> transferSettlementType</code> で指定。なお現行 <code>Qualify_CashTransfer</code> は1命令1件を前提とし、<code>ResolveTransfer</code> は <code>SettlementPayout</code> 未対応。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L162-L163, L204, L243-L274</span><br /><span class="cite-badge">event-common-func.rosetta:L651-L672, L762-L790</span><br /><span class="cite-badge">product-common-settlement-type.rosetta:L21-L33, L365-L370</span></td>
         </tr>
         <tr>
           <td><strong>期日延長（ロールオーバー）と条件変更（再交渉）</strong><br />FX Roll / Rollover &amp; Terms Change (Renegotiation)</td>

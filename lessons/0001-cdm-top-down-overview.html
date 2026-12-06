@@ -415,7 +415,13 @@
                   <code>state State (0..1)</code>：現在のポジション状態（<code>Executed</code>［約定済］、<code>Formed</code>［契約成立済］、<code>Settled</code>［決済済］、<code>Closed</code>［解約・消滅済］など）。
                 </li>
                 <li>
-                  <strong>4つの履歴リスト（<code>0..*</code>）</strong>：<code>resetHistory</code>（NDF等のFixing履歴）、<code>transferHistory</code>（決済キャッシュフロー履歴）、<code>observationHistory</code>（イベント観測履歴）、<code>valuationHistory</code>（時価評価履歴）。
+                  <strong>4つの履歴リスト（<code>0..*</code>）</strong>（各型の詳細制約は <a href="../reference/glossary.html">用語集</a> を参照）：
+                  <ul>
+                    <li><code>resetHistory (Reset)</code>：NDF フィキシングやアジアン平均レート等の確定値と根拠 <code>Observation</code> の参照。</li>
+                    <li><code>transferHistory (TransferState)</code>：現金・証券等の資産移転と決済ステータス（定期／随時／条件付）。</li>
+                    <li><code>observationHistory (ObservationEvent)</code>：<code>CreditEvent</code> / <code>CorporateAction</code> 専用の離散イベント観測記録（為替レート等の数値は格納しない）。</li>
+                    <li><code>valuationHistory (Valuation)</code>：時価評価額（MtM 等）と評価時刻・評価方式の記録。</li>
+                  </ul>
                 </li>
               </ul>
             </div>
