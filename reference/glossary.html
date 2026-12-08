@@ -310,6 +310,18 @@
           <td><span class="cite-badge">event-workflow-type.rosetta:L37-L67</span><br /><span class="cite-badge">event-workflow-func.rosetta:L15-L221</span><br /><span class="cite-badge">event-common-enum.rosetta:L19-L22</span></td>
         </tr>
         <tr>
+          <td><strong>NDF / NDS フィキシング・リセット命令と単一通貨差金決済</strong><br />NDF / NDS Fixing Reset &amp; Single-Currency Cash Transfer</td>
+          <td><code>ResetInstruction</code> / <code>CalculateReset</code><br /><code>Qualify_Reset</code> / <code>Qualify_CashTransfer</code><br /><code>ForeignExchangeRateIndex</code></td>
+          <td>NDF / NDS の Fixing 確定では、取引外の市場観測 <code>Observation</code>（<code>observable</code> に <code>ForeignExchangeRateIndex</code> を使用）を参照する <code>Reset</code> を <code>ResetInstruction</code> &rarr; <code>Create_Reset</code> により <code>TradeState -> resetHistory</code> へ追記する。<code>Trade</code>（<code>priceQuantity</code> や <code>cashSettlementAmount</code>）は不変であり、<code>Qualify_Reset</code> は <code>before -> trade = after -> trade</code> と <code>resetHistory count + 1</code> を検査する。なお現行 <code>Reset</code> には <code>payoutReference</code> が不在（<code>docs/event-model.md</code> との差分）であり、<code>CalculateReset</code> / <code>ResolveTransfer</code> は <code>SettlementPayout</code> 未対応。差金決済は決済通貨 1 本のみの <code>ScheduledTransfer</code> で構築するため単独実行時は <code>Qualify_CashTransfer = True</code> となる。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L144-L163, L223-L234</span><br /><span class="cite-badge">event-common-func.rosetta:L579-L672, L762-L790</span><br /><span class="cite-badge">event-qualification-func.rosetta:L99-L115, L659-L672</span><br /><span class="cite-badge">observable-asset-type.rosetta:L43-L50</span></td>
+        </tr>
+        <tr>
+          <td><strong>価格ソース混乱とフォールバック参照レート</strong><br />Price Source Disruption &amp; Fallback Reference Price</td>
+          <td><code>PriceSourceDisruption</code><br /><code>FallbackReferencePrice</code><br /><code>ValuationPostponement</code><br /><code>CalculationAgentFallback</code></td>
+          <td>公定の <code>SettlementRateOption</code> が市場混乱等で取得不能となった際に適用する代替レート決定ルール。<code>CashSettlementTerms -> valuationMethod -> valuationSource -> settlementRateOption -> priceSourceDisruption -> fallbackReferencePrice</code> 内に、決済日評価の延期（<code>valuationPostponement</code>）、代替公定ソース（<code>fallBackSettlementRateOption</code>）、市場サーベイ（<code>fallbackSurveyValuationPostponement</code>）、計算代理人決定（<code>calculationAgentDetermination</code>、<code>condition FallbackCalculationAgent</code> により <code>AncillaryRoleEnum -> CalculationAgentFallback</code> を要求）を優先順に設定する。複数リファレンスバンクのクオートを平均して Fixing を確定する際は、<code>Reset -> observations count &gt; 1</code> となるため <code>averagingMethodology</code> が必須となる。</td>
+          <td><span class="cite-badge">observable-asset-type.rosetta:L306-L325, L417-L420, L448-L450</span><br /><span class="cite-badge">event-common-type.rosetta:L232-L233</span></td>
+        </tr>
+        <tr>
           <td><strong>法的契約・担保規定</strong><br />Legal Agreement &amp; Collateral</td>
           <td><code>LegalAgreement</code><br /><code>Collateral</code><br /><code>EligibleCollateralCriteria</code></td>
           <td>ISDA Master Agreement や CSA（Credit Support Annex）等の契約文書、および適格担保条件・担保管理条件を表すモデル群。</td>

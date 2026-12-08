@@ -1,0 +1,1008 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lesson 0011: NDF / NDS のライフサイクル（Fixing 観測 Observation、ResetInstruction / Create_Reset による resetHistory 記録、差金決済額算出と単一通貨 Transfer）</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="./index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="./index.html">カリキュラム一覧</a>
+        <a href="./0010-fx-spot-forward-swap-lifecycle.html">&larr; 前のレッスン (Lesson 0010)</a>
+        <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Phase 4 · Lesson 0011 · NDF / NDS Lifecycle Events</div>
+      <h1>NDF / NDS のライフサイクル（Fixing 観測 <code>Observation</code>、<code>ResetInstruction</code> /
+        <code>Create_Reset</code> による <code>resetHistory</code> 記録、差金決済額算出と単一通貨 <code>Transfer</code>）
+      </h1>
+      <p class="lesson-subtitle">
+        Lesson 0005 で学んだ NDF / NDS の契約構造（<code>SettlementPayout</code> + <code>cashSettlementTerms</code>）と Lesson 0010 の物理受渡 FX ライフサイクルを土台に、非受渡取引固有のイベントである <strong>Fixing 観測（<code>Observation</code>）</strong>、<strong><code>ResetInstruction</code> / <code>Create_Reset</code> による <code>resetHistory</code> 記録</strong>、および <strong>約定レートと <code>resetValue</code> からの差金決済額算出・決済通貨単一 <code>TransferInstruction</code></strong> を一次ソース（<code>event-common-type.rosetta</code>、<code>event-common-func.rosetta</code>、<code>event-qualification-func.rosetta</code>、<code>observable-event-type.rosetta</code>、<code>observable-asset-type.rosetta</code>）から確認します。
+      </p>
+    </header>
+
+    <div class="callout callout-mission">
+      <div class="callout-title">🎯 このレッスンの到達ゴール（Missionへの接続）</div>
+      <p style="margin-bottom: 0;">
+        ① 取引外の市場観測データ <strong><code>Observation</code></strong>（<code>ForeignExchangeRateIndex</code> + <code>Price</code>）と取引固有の <strong><code>Reset</code></strong>（<code>ResetInstruction</code> &rarr; <code>Create_Reset</code> &rarr; <code>resetHistory</code>）の責務分離と制約を設計でき、② 2つのクオート基準（<code>INR per USD</code>［<code>fx-ex07</code>］・<code>USD per BRL</code>［<code>fx-ex28</code>］）の双方で <code>resetValue</code> と約定条件から差金決済額・支払方向（<code>PartyReferencePayerReceiver</code>）を算出し <strong>決済通貨単一の <code>ScheduledTransfer</code></strong> を構築でき、③ Fixing 日〜決済日のイベント分割パターン（<code>Create_TradeState</code> 適用順）、NDS（Near/Far）の履歴管理、価格ソース混乱（<code>PriceSourceDisruption</code>）対応、および現行関数の未実装範囲やドキュメント差分を踏まえてレビューできるようになります。
+      </p>
+    </div>
+
+    <!-- Section 1: NDF / NDS Lifecycle Overview & Hierarchy Explorer -->
+    <section>
+      <h2>1. NDF / NDS ライフサイクル全体像（<code>Observation</code> &rarr; <code>Reset</code> &rarr; <code>Transfer</code>）</h2>
+      <p>
+        <strong>金融実務の時系列（Fixing と Net Cash Settlement）</strong>：NDF（Non-Deliverable Forward）および NDS（Non-Deliverable Swap）は、約定日（Trade Date）に合意した名目元本とフォワードレートをもとに、満期決済日（通常 T+2 の Value Date）の直前に設定された <strong>フィキシング日（<code>FxFixingDate</code>）</strong> に公定スポットレートを観測し、差額のみを <strong>決済通貨（<code>settlementCurrency</code>、例：<code>USD</code>）1本で差金決済</strong> する取引です。<br />
+        物理受渡の FX Spot / Forward / Swap（Lesson 0010）との構造上の最大の違いは、決済前に <strong>「① 市場データ <code>Observation</code> の取得 &rarr; ② 取引への <code>Reset</code> 確定記録（<code>resetHistory</code>）」</strong> というステップが入る点、および実際の資金移動（<code>transferHistory</code>）が <strong>参照通貨（<code>INR</code> / <code>BRL</code> 等）を含まない決済通貨単一の <code>Transfer</code></strong> である点です。
+      </p>
+      <p>
+        CDM における一貫した設計原則として、Fixing や決済のイベントが発生しても <strong><code>Trade</code>（<code>product</code> および <code>tradeLot -> priceQuantity</code>）は不変のまま保持</strong> され、変化する事実のみが <code>TradeState -> resetHistory</code> および <code>TradeState -> transferHistory</code> に追記されます（<code>docs/event-model.md:L40-L45, L588-L592</code>）。なお、為替レート等の数値観測を参照する <code>resetHistory -> observations</code>（<code>Observation</code>）と、信用事由・コーポレートアクション専用の <code>TradeState -> observationHistory</code>（<code>ObservationEvent</code>：<code>event-common-type.rosetta:L205, L216-L221</code>）は型も用途も明確に分離されています。
+      </p>
+
+      <h3>1-1. トップダウン型階層＆一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の各階層をクリックして、<code>.rosetta</code> 一次ソースの定義・制約と NDF / NDS ライフサイクルにおける役割を確認してください。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="obs-layer">
+            <span class="node-level">Layer 1 · Market Data Root</span>
+            <span class="node-name">Observation / ForeignExchangeRateIndex</span>
+            <span class="node-ja">取引外の市場レート観測と識別子</span>
+          </button>
+          <div class="tree-arrow">↓ <code>observations (1..*) [metadata reference]</code></div>
+
+          <button class="tree-node-btn" data-node="reset-layer">
+            <span class="node-level">Layer 2 · Trade Reset &amp; Instruction</span>
+            <span class="node-name">Reset / ResetInstruction</span>
+            <span class="node-ja">確定値 resetValue と平均化制約</span>
+          </button>
+          <div class="tree-arrow">↓ <code>Create_Reset &rarr; resetHistory</code></div>
+
+          <button class="tree-node-btn" data-node="qualify-reset-layer">
+            <span class="node-level">Layer 3 · State Transition &amp; Qualification</span>
+            <span class="node-name">Create_Reset / Qualify_Reset</span>
+            <span class="node-ja">Trade 不変性と resetHistory +1 条件</span>
+          </button>
+          <div class="tree-arrow">↓ 差金算出（<code>resetValue</code> vs 約定条件）</div>
+
+          <button class="tree-node-btn" data-node="transfer-layer">
+            <span class="node-level">Layer 4 · Single-Currency Cash Settlement</span>
+            <span class="node-name">TransferInstruction / Qualify_CashTransfer</span>
+            <span class="node-ja">決済通貨 1 本の ScheduledTransfer</span>
+          </button>
+          <div class="tree-arrow">↔ 自動計算関数の適用可否（拡張ポイント）</div>
+
+          <button class="tree-node-btn" data-node="calc-gap-layer">
+            <span class="node-level">Layer 5 · Resolution &amp; Extension Hooks</span>
+            <span class="node-name">CalculateReset / ResolveReset / ResolveTransfer</span>
+            <span class="node-ja">SettlementPayout 未対応と外部実装枠</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">NDF・NDS 実務の要点</button>
+          </div>
+
+          <!-- Node 1 -->
+          <div class="node-detail-card" data-node-content="obs-layer" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>observable-event-type.rosetta (L102-L114) &amp; observable-asset-type.rosetta (L43-L50)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">Observation</span>:
+    <span class="mt">[rootType]</span>
+    <span class="mt">[metadata key]</span>
+    observedValue <span class="ty">Price</span> (1..1)
+    observationIdentifier <span class="ty">ObservationIdentifier</span> (1..1)
+
+<span class="kw">type</span> <span class="ty">ObservationIdentifier</span>:
+    observable <span class="ty">Observable</span> (1..1)
+    observationDate date (1..1)
+    observationTime <span class="ty">TimeZone</span> (0..1)
+    informationSource <span class="ty">InformationSource</span> (0..1)
+    determinationMethodology <span class="ty">DeterminationMethodology</span> (0..1)
+
+<span class="kw">type</span> <span class="ty">ForeignExchangeRateIndex</span> <span class="kw">extends</span> <span class="ty">IndexBase</span>:
+    quotedCurrencyPair <span class="ty">QuotedCurrencyPair</span> (1..1)
+    primaryFxSpotRateSource <span class="ty">InformationSource</span> (1..1)
+    secondaryFxSpotRateSource <span class="ty">InformationSource</span> (0..1)
+
+    <span class="cd">condition</span> FXAssetClass:
+        assetClass = <span class="ty">AssetClassEnum</span> -&gt; ForeignExchange</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>Observation</code> は <code>TradeState</code> と同様の <code>[rootType]</code> かつ <code>[metadata key]</code> であり、特定の取引に属さず独立して生成される市場観測データです（同一日・同一ソースの NDF 複数取引から再利用できます）。
+              </p>
+              <ul>
+                <li><strong><code>observedValue</code>（<code>Price</code>）</strong>：単一値の <code>Price</code> 型（<code>observable-asset-type.rosetta:L204-L207</code>）のため <code>value</code>・<code>unit</code>・<code>perUnitOf</code>・<code>priceType: ExchangeRate</code> を持ち、ステップ配列 <code>datedValue</code> は禁止（<code>condition AmountOnlyExists</code>）です。</li>
+                <li><strong><code>observable</code>（<code>ForeignExchangeRateIndex</code>）</strong>：<code>IndexBase</code> &rarr; <code>AssetBase</code>（<code>base-staticdata-asset-common-type.rosetta:L16-L23</code>）を継承するため、<code>identifier (1..*)</code>・<code>assetType: Other</code>・<code>assetClass: ForeignExchange</code>・<code>quotedCurrencyPair</code>・<code>primaryFxSpotRateSource</code> が必須です。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 2 -->
+          <div class="node-detail-card" data-node-content="reset-layer" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L144-L151, L223-L234)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">ResetInstruction</span>:
+    reset <span class="ty">Reset</span> (0..*)
+
+<span class="kw">type</span> <span class="ty">CalculateResetInstruction</span>:
+    payout <span class="ty">Payout</span> (1..*)
+        <span class="mt">[metadata reference]</span>
+    rateRecordDate date (0..1)
+    resetDate date (1..1)
+
+<span class="kw">type</span> <span class="ty">Reset</span>:
+    <span class="mt">[metadata key]</span>
+    resetValue <span class="ty">Price</span> (1..1)
+    resetDate date (1..1)
+    rateRecordDate date (0..1)
+    observations <span class="ty">Observation</span> (1..*)
+        <span class="mt">[metadata reference]</span>
+    averagingMethodology <span class="ty">AveragingCalculation</span> (0..1)
+
+    <span class="cd">condition</span> AveragingMethodologyExists:
+        <span class="kw">if</span> observations count &gt; 1 <span class="kw">then</span> averagingMethodology exists</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>Reset</code> は取引に適用された確定値と監査証跡のコンテナです。<code>resetValue</code> と <code>resetDate</code> は <code>(1..1)</code> 必須、根拠となる <code>observations</code> 参照は <code>(1..*)</code> 必須です。
+              </p>
+              <ul>
+                <li><strong>単日 Fixing（NDF/NDS 標準）</strong>：通常 1 件の <code>Observation</code> を参照するため <code>observations count = 1</code> となり、<code>averagingMethodology</code> は省略可能です。</li>
+                <li><strong>複数観測（混乱時の複数銀行クオート平均など）</strong>：<code>observations count &gt; 1</code> のときは <code>condition AveragingMethodologyExists</code> により <code>averagingMethodology</code>（算術平均等）が必須になります。</li>
+                <li><strong><code>ResetInstruction</code> に <code>payout</code> 属性はない</strong>：<code>payout [metadata reference]</code> を持つのは事前計算命令 <code>CalculateResetInstruction</code> であり、確定後の <code>Reset</code> / <code>ResetInstruction</code> は <code>payoutReference</code> を持ちません。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 3 -->
+          <div class="node-detail-card" data-node-content="qualify-reset-layer" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-func.rosetta (L623-L633) &amp; event-qualification-func.rosetta (L659-L672)</span>
+              </div>
+              <pre><code><span class="kw">func</span> Create_Reset:
+    <span class="kw">inputs</span>:
+        instruction <span class="ty">ResetInstruction</span> (1..1)
+        tradeState <span class="ty">TradeState</span> (1..1)
+    <span class="kw">output</span>:
+        reset <span class="ty">TradeState</span> (1..1)
+
+    <span class="kw">set</span> reset: tradeState
+    <span class="kw">add</span> reset -&gt; resetHistory:
+        instruction -&gt; reset
+
+<span class="kw">func</span> Qualify_Reset:
+    [<span class="kw">qualification</span> BusinessEvent]
+    <span class="kw">inputs</span>:
+        businessEvent <span class="ty">BusinessEvent</span> (1..1)
+    <span class="kw">output</span>:
+        is_event boolean (1..1)
+
+    <span class="kw">alias</span> beforeTradeState: businessEvent -&gt; instruction -&gt; before only-element
+    <span class="kw">alias</span> afterTradeState: businessEvent -&gt; after only-element
+    <span class="kw">set</span> is_event:
+        businessEvent -&gt; after count = 1
+            <span class="kw">and</span> beforeTradeState -&gt; trade = afterTradeState -&gt; trade
+            <span class="kw">and</span> beforeTradeState -&gt; resetHistory count + 1 = afterTradeState -&gt; resetHistory count</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>Create_Reset</code> は既存の <code>TradeState</code> をコピーし、<code>resetHistory</code> 配列末尾へ <code>instruction -> reset</code> を追記（<code>add</code>）します。
+              </p>
+              <ul>
+                <li><strong><code>Trade</code> の同一性必須</strong>：<code>Qualify_Reset</code> は <code>beforeTradeState -> trade = afterTradeState -> trade</code> を要求します。Fixing 確定時に <code>priceQuantity</code> や <code>cashSettlementAmount</code> を書き換えると <code>False</code> になります。</li>
+                <li><strong>件数条件（+1）</strong>：1 イベントにつき <code>resetHistory</code> がちょうど 1 件増えることを検査します。</li>
+                <li><strong><code>transferHistory</code> との共存</strong>：<code>Qualify_Reset</code> は <code>transferHistory</code> の不変を条件に含めていないため、<code>reset</code> と <code>transfer</code> を同時実行した場合も <code>Qualify_Reset = True</code> が維持されます。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 4 -->
+          <div class="node-detail-card" data-node-content="transfer-layer" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-qualification-func.rosetta (L99-L115)</span>
+              </div>
+              <pre><code><span class="kw">func</span> Qualify_CashTransfer:
+    [<span class="kw">qualification</span> BusinessEvent]
+    <span class="kw">inputs</span>:
+        businessEvent <span class="ty">BusinessEvent</span> (1..1)
+    <span class="kw">output</span>:
+        is_event boolean (1..1)
+    <span class="kw">alias</span> transferInstructions:
+        businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; transfer
+    <span class="kw">alias</span> beforeTransfers: businessEvent -&gt; instruction -&gt; before -&gt; transferHistory
+    <span class="kw">alias</span> afterTransfers: businessEvent -&gt; after -&gt; transferHistory
+    <span class="kw">set</span> is_event:
+        (businessEvent -&gt; instruction
+                <span class="kw">extract</span> primitiveInstruction -&gt; transfer only exists
+                ) all = True
+            <span class="kw">and</span> beforeTransfers count + transferInstructions count = afterTransfers count
+            <span class="kw">and</span> transferInstructions -&gt; transferState -&gt; transfer -&gt;&gt; asset <span class="kw">as</span> Cash exists</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                NDF / NDS 各レッグの差金決済では <strong>決済通貨（例：<code>USD</code>）1本のみの <code>ScheduledTransfer</code></strong> を生成します（参照通貨の <code>Transfer</code> は生成しません）。
+              </p>
+              <ul>
+                <li><strong><code>Qualify_CashTransfer</code> が素直に成立</strong>：物理受渡 FX（Lesson 0010）では 1 命令に 2 通貨を同梱すると <code>Qualify_CashTransfer</code> の出力判定式 <code>beforeTransfers count + transferInstructions count = afterTransfers count</code>（<code>event-qualification-func.rosetta:L113</code>）が不一致になりますが、NDF では 1 命令＝1 件（決済通貨のみ）となるため <code>before + 1 = after</code> が一致し <code>True</code> になります。</li>
+                <li><strong><code>EventIntentEnum</code> の使い分け</strong>：単独の差金決済イベントでは <code>CashFlow</code>（<code>event-common-enum.rosetta:L29</code>）を使用します（同規定により <code>reset</code> 等と組み合わせる場合や元本交換 <code>PrincipalExchange</code> では使用しません）。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 5 -->
+          <div class="node-detail-card" data-node-content="calc-gap-layer" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-func.rosetta (L202-L208, L579-L621, L635-L649, L762-L790)</span>
+              </div>
+              <pre><code><span class="kw">func</span> ResolveReset:
+    [codeImplementation]
+    <span class="kw">inputs</span>:
+        tradeState <span class="ty">TradeState</span> (1..1)
+        date date (1..1)
+    <span class="kw">output</span>:
+        reset <span class="ty">Reset</span> (1..1)
+
+<span class="kw">func</span> CalculateReset:
+    ...
+    <span class="kw">if</span> payout <span class="kw">as</span> PerformancePayout count = 1
+    <span class="kw">then</span> ...
+    <span class="kw">else if</span> payout <span class="kw">as</span> InterestRatePayout exists
+    <span class="kw">then</span> ...
+    <span class="cm">// SettlementPayout（NDF/NDS）の分岐は未実装</span>
+
+<span class="kw">func</span> ResolveTransfer:
+    ... <span class="cm">// AssetPayout / PerformancePayout / InterestRatePayout のみ対応</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                現行の Rune DSL 一次ソースでは、<code>CalculateReset</code>・<code>CalculateTransfer</code>・<code>ResolveTransfer</code> はいずれも <code>PerformancePayout</code>・<code>InterestRatePayout</code>・<code>AssetPayout</code> を対象としており、<strong><code>SettlementPayout</code>（NDF/NDS）の自動計算分岐は未実装</strong> です。
+              </p>
+              <ul>
+                <li><strong>実務システムでの実装位置</strong>：外部実装フック（<code>[codeImplementation]</code>）である <code>ResolveObservation</code> / <code>ResolveReset</code>、または呼び出し元アプリケーション側で Fixing 観測・差金算出・<code>Reset</code> / <code>TransferState</code> の構築を行い、状態遷移（<code>Create_Reset</code>・<code>Create_Transfer</code>・<code>Create_BusinessEvent</code>）を CDM 標準関数に委ねる構成となります。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout callout-warning">
+        <div class="callout-title">※ドキュメントとの差分・注意点：<code>docs/event-model.md</code> の記述と現行 <code>.rosetta</code> の差異</div>
+        <p style="margin-bottom: 0;">
+          二次資料 <code>common-domain-model/docs/event-model.md:L590-L592</code> には <em>"The reset instruction specifies the payout that is subject to the reset, via a reference."</em> と記載されています。しかし現行の一次ソース <code>event-common-type.rosetta</code> では、<strong><code>ResetInstruction</code>（<code>event-common-type.rosetta:L144-L145</code>）および <code>Reset</code>（<code>event-common-type.rosetta:L223-L233</code>）のいずれにも <code>payout</code> 参照属性は存在しません</strong>。<code>payout [metadata reference]</code> を保持しているのは事前計算用命令の <code>CalculateResetInstruction</code>（<code>event-common-type.rosetta:L147-L151</code>）のみです。また、<code>TradeState -> resetHistory</code> の定義コメント（<code>event-common-type.rosetta:L203</code>）にある「変更属性のみを持ち残りを空にする」旨の表現も旧バージョン由来の注記であり、現行の <code>Create_Reset</code>（<code>event-common-func.rosetta:L623-L633</code>）は入力 <code>TradeState</code> 全体を引き継いだ上で <code>resetHistory</code> へ追記します。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 2: Fixing Observation & ResetInstruction -->
+    <section>
+      <h2>2. Fixing 観測（<code>Observation</code>）と <code>ResetInstruction</code> / <code>Create_Reset</code> の正規構造</h2>
+      <p>
+        検証済み一次ソース <code>fx-ex07-non-deliverable-forward.json</code>（USD/INR NDF：基準通貨名目元本 <code>10,000,000 USD</code>、対価通貨名目元本 <code>434,000,000 INR</code>、約定レート <code>43.40 INR/USD</code>、決済通貨 <code>USD</code>、フィキシング日 <code>2002-04-09</code>、受渡日 <code>2002-04-11</code>、参照ソース Reuters <code>RBIB</code>）を題材に、フィキシング日に市場スポットレート <code>44.00 INR/USD</code> が確定した際の正規データを構築しましょう。
+      </p>
+
+      <h3>2-1. 推奨設計：取引外の市場観測データ <code>Observation</code>（<code>ForeignExchangeRateIndex</code>）</h3>
+      <p>
+        市場データの観測値は、取引のライフサイクルとは独立した <code>Observation</code> 型（<code>observable-event-type.rosetta:L102-L114</code>）として生成します。<code>observable</code> には <code>AssetBase</code> の必須条件（<code>identifier (1..*)</code>, <code>assetType: "Other"</code>）および <code>ForeignExchangeRateIndex</code>（<code>observable-asset-type.rosetta:L43-L50</code>、実データ構成例は <code>fx-ex30-variance-swap.json:L153-L173</code>）に従い、通貨ペア・クオート基準・主要レートソースを設定します。
+      </p>
+
+      <div class="code-header">
+        <span>推奨 JSON パターン：独立ルート型 Observation（2002-04-09 USD/INR RBI Fixing = 44.00）</span>
+      </div>
+      <pre><code>{
+  "@type": "cdm.observable.event.Observation",
+  "@key": "obs-usdinr-20020409",
+  "observedValue": {
+    "value": 44.00,
+    "unit": { "currency": { "@data": "INR" } },
+    "perUnitOf": { "currency": { "@data": "USD" } },
+    "priceType": "ExchangeRate"
+  },
+  "observationIdentifier": {
+    "observable": {
+      "Index": {
+        "ForeignExchangeRateIndex": {
+          "identifier": [ { "identifier": { "@data": "USD/INR-RBIB" }, "identifierType": "Other" } ],
+          "assetType": "Other",
+          "assetClass": "ForeignExchange",
+          "quotedCurrencyPair": {
+            "currency1": { "@data": "USD" },
+            "currency2": { "@data": "INR" },
+            "quoteBasis": "Currency2PerCurrency1"
+          },
+          "primaryFxSpotRateSource": {
+            "sourceProvider": { "@data": "Reuters" },
+            "sourcePage": { "@data": "RBIB" }
+          }
+        }
+      }
+    },
+    "observationDate": "2002-04-09",
+    "observationTime": {
+      "time": "12:30:00",
+      "location": "Asia/Kolkata"
+    },
+    "informationSource": {
+      "sourceProvider": { "@data": "Reuters" },
+      "sourcePage": { "@data": "RBIB" }
+    }
+  }
+}</code></pre>
+      <p style="font-size: 0.9rem; color: var(--text-muted);">
+        ※ <code>observedValue</code> は <code>Price</code> 型であるため、<code>condition AmountOnlyExists</code>（<code>value</code> 必須・<code>datedValue</code> 禁止）・<code>condition UnitOfAmountExists</code>（<code>unit</code> と <code>perUnitOf</code> の両方が必須）・<code>condition PositiveAssetPrice</code>（<code>value &gt; 0</code>）を満たす必要があります（<code>observable-asset-type.rosetta:L146-L154, L204-L207</code>）。また <code>observationTime</code> の型は <code>TimeZone</code>（<code>base-datetime-type.rosetta:L175-L179</code>）であり、契約側 <code>CashSettlementTerms -> valuationTime</code> の <code>BusinessCenterTime</code>（<code>hourMinuteTime</code> + <code>businessCenter</code>：<code>base-datetime-type.rosetta:L93-L97</code>）とは型が異なります。
+      </p>
+
+      <h3>2-2. 推奨設計：<code>ResetInstruction</code> と <code>Create_Reset</code> による <code>resetHistory</code> 追記</h3>
+      <p>
+        生成された <code>Observation</code> を取引へ結びつけるのが <code>ResetInstruction</code>（<code>event-common-type.rosetta:L144-L145</code>）です。単日の Fixing を確定する通常ケースでは <code>observations</code> 配列に 1 件の参照（<code>@ref</code>）を指定し、<code>averagingMethodology</code> は省略できます。
+      </p>
+
+      <div class="code-header">
+        <span>推奨 JSON パターン：ResetInstruction と Create_Reset 後の TradeState -> resetHistory</span>
+      </div>
+      <pre><code><span class="cm">// 1. BusinessEvent -> instruction 配下の PrimitiveInstruction</span>
+"primitiveInstruction": {
+  "reset": {
+    "reset": [
+      {
+        "@key": "rst-usdinr-20020409",
+        "resetValue": {
+          "value": 44.00,
+          "unit": { "currency": { "@data": "INR" } },
+          "perUnitOf": { "currency": { "@data": "USD" } },
+          "priceType": "ExchangeRate"
+        },
+        "resetDate": "2002-04-09",
+        "observations": [
+          { "@ref": "obs-usdinr-20020409" }
+        ]
+      }
+    ]
+  }
+}
+
+<span class="cm">// 2. Create_Reset 実行後の after -> TradeState（trade 本体は変更されない）</span>
+"after": [
+  {
+    "trade": { <span class="cm">/* fx-ex07 と同一の Trade（約定レート 43.40・元本 10M USD / 434M INR は不変） */</span> },
+    "state": { "positionState": "Formed" },
+    "resetHistory": [
+      {
+        "@key": "rst-usdinr-20020409",
+        "resetValue": {
+          "value": 44.00,
+          "unit": { "currency": { "@data": "INR" } },
+          "perUnitOf": { "currency": { "@data": "USD" } },
+          "priceType": "ExchangeRate"
+        },
+        "resetDate": "2002-04-09",
+        "observations": [ { "@ref": "obs-usdinr-20020409" } ]
+      }
+    ]
+  }
+]</code></pre>
+
+      <div class="callout">
+        <div class="callout-title">🔍 補足：避けるべき非適合パターン（アンチパターン）</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong><code>tradeLot -> priceQuantity</code> の上書き</strong>：Fixing レート <code>44.00</code> で約定フォワードレート（<code>43.40</code>）や <code>derivedQuantity</code>（<code>434,000,000 INR</code>）を上書きすると、差金計算の基準となる約定条件が失われ、<code>Qualify_Reset</code>（<code>before -> trade = after -> trade</code>）にも違反します。</li>
+          <li><strong><code>CashSettlementTerms -> cashSettlementAmount</code> への事後書込み</strong>：<code>cashSettlementAmount</code>（<code>product-common-settlement-type.rosetta:L115</code>）は契約締結時に固定金額が合意される契約条件用であり、事後に書き込むと <code>Trade</code> 改変となって <code>Qualify_Reset</code> が偽になります。</li>
+          <li><strong><code>TradeState -> observationHistory</code> への格納</strong>：<code>observationHistory</code>（<code>event-common-type.rosetta:L205, L216-L221</code>）の要素型 <code>ObservationEvent</code> は <code>creditEvent</code> または <code>corporateAction</code> の <code>one-of</code> であり、為替レート数値の格納先ではありません。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 3: Settlement Amount Calculation & Single Currency Transfer -->
+    <section>
+      <h2>3. 約定レートと <code>resetValue</code> からの差金決済額算出と単一通貨 <code>TransferInstruction</code></h2>
+      <p>
+        Lesson 0005 で学んだとおり、CDM ではクオート基準に関わらず「為替レートの分母（基準通貨 <code>perUnitOf</code>）が <code>quantity</code>（かつ <code>underlier</code>）、分子（対価通貨 <code>unit</code>）が <code>derivedQuantity</code>」に配置されます。そのため、差金決済額の計算式は <strong>「決済通貨と参照通貨のどちらが基準通貨（<code>perUnitOf</code>）か」</strong> によって除算型か乗算型かに分かれます。
+      </p>
+
+      <h3>3-1. 2つのクオート基準ごとの差金決済額算出と支払方向（<code>PartyReferencePayerReceiver</code>）</h3>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24%;">比較項目</th>
+            <th style="width: 38%;">ケース①：決済通貨が基準通貨（<code>perUnitOf</code>）<br /><span class="cite-badge">fx-ex07</span>（<code>INR per USD</code>、決済通貨 <code>USD</code>）</th>
+            <th style="width: 38%;">ケース②：参照通貨が基準通貨（<code>perUnitOf</code>）<br /><span class="cite-badge">fx-ex28</span>（<code>USD per BRL</code>、決済通貨 <code>USD</code>）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>約定データ（<code>Trade</code>）</strong></td>
+            <td>
+              <code>quantity</code>: <i>N</i><sub>USD</sub> = 10,000,000 USD<br />
+              <code>price</code>: <i>F</i> = 43.40 INR/USD<br />
+              <code>derivedQuantity</code>: <i>N</i><sub>INR</sub> = 434,000,000 INR<br />
+              <code>payerReceiver</code>: <code>Party1</code> (<code>party2</code>) &rarr; <code>Party2</code> (<code>party1</code>)（<code>USD</code> 支払方向）
+            </td>
+            <td>
+              <code>quantity</code>: <i>N</i><sub>BRL</sub> = 3,000,000 BRL<br />
+              <code>price</code>: <i>F</i> = 0.7690 USD/BRL<br />
+              <code>derivedQuantity</code>: <i>N</i><sub>USD</sub> = 2,307,000 USD<br />
+              <code>payerReceiver</code>: <code>Party1</code> (<code>party2</code>) &rarr; <code>Party2</code> (<code>party1</code>)（<code>BRL</code> 支払方向）
+            </td>
+          </tr>
+          <tr>
+            <td><strong><code>Party1</code> から <code>Party2</code> への純支払額 Δ（USD）</strong></td>
+            <td>
+              <code>Party1</code> は <i>N</i><sub>USD</sub> を支払い <i>N</i><sub>INR</sub> を受け取る計算上の立場のため：
+              <math display="block">
+                <mi>&Delta;</mi>
+                <mo>=</mo>
+                <msub><mi>N</mi><mtext>USD</mtext></msub>
+                <mo>&minus;</mo>
+                <mfrac><msub><mi>N</mi><mtext>INR</mtext></msub><msub><mi>S</mi><mtext>fix</mtext></msub></mfrac>
+                <mo>=</mo>
+                <msub><mi>N</mi><mtext>USD</mtext></msub>
+                <mo>&times;</mo>
+                <mfenced>
+                  <mrow>
+                    <mn>1</mn>
+                    <mo>&minus;</mo>
+                    <mfrac><mi>F</mi><msub><mi>S</mi><mtext>fix</mtext></msub></mfrac>
+                  </mrow>
+                </mfenced>
+              </math>
+              （参照通貨 <i>N</i><sub>INR</sub> を Fixing レート <i>S</i><sub>fix</sub> で<strong>除算</strong>して USD 換算）
+            </td>
+            <td>
+              <code>Party1</code> は <i>N</i><sub>BRL</sub>（時価 <i>N</i><sub>BRL</sub> &times; <i>S</i><sub>fix</sub> USD）を支払い <i>N</i><sub>USD</sub> を受け取る計算上の立場のため：
+              <math display="block">
+                <mi>&Delta;</mi>
+                <mo>=</mo>
+                <msub><mi>N</mi><mtext>BRL</mtext></msub>
+                <mo>&times;</mo>
+                <msub><mi>S</mi><mtext>fix</mtext></msub>
+                <mo>&minus;</mo>
+                <msub><mi>N</mi><mtext>USD</mtext></msub>
+                <mo>=</mo>
+                <msub><mi>N</mi><mtext>BRL</mtext></msub>
+                <mo>&times;</mo>
+                <mfenced>
+                  <mrow>
+                    <msub><mi>S</mi><mtext>fix</mtext></msub>
+                    <mo>&minus;</mo>
+                    <mi>F</mi>
+                  </mrow>
+                </mfenced>
+              </math>
+              （参照通貨 <i>N</i><sub>BRL</sub> に Fixing レート <i>S</i><sub>fix</sub> を<strong>乗算</strong>して USD 換算）
+            </td>
+          </tr>
+          <tr>
+            <td><strong>数値例 A：Δ &gt; 0（順方向）</strong></td>
+            <td>
+              <i>S</i><sub>fix</sub> = 44.00 INR/USD のとき：<br />
+              Δ = 10,000,000 &minus; 434,000,000 / 44.00 = <strong>+136,363.64 USD</strong><br />
+              <code>quantity.value</code>: <code>136363.64</code><br />
+              支払方向：<code>Party1</code> (<code>party2</code>) &rarr; <code>Party2</code> (<code>party1</code>)
+            </td>
+            <td>
+              <i>S</i><sub>fix</sub> = 0.8000 USD/BRL のとき：<br />
+              Δ = 3,000,000 &times; 0.8000 &minus; 2,307,000 = <strong>+93,000.00 USD</strong><br />
+              <code>quantity.value</code>: <code>93000.00</code><br />
+              支払方向：<code>Party1</code> (<code>party2</code>) &rarr; <code>Party2</code> (<code>party1</code>)
+            </td>
+          </tr>
+          <tr>
+            <td><strong>数値例 B：Δ &lt; 0（方向反転）</strong></td>
+            <td>
+              <i>S</i><sub>fix</sub> = 42.50 INR/USD のとき：<br />
+              Δ = 10,000,000 &minus; 434,000,000 / 42.50 = <strong>&minus;211,764.71 USD</strong><br />
+              <code>quantity.value</code>: <strong><code>211764.71</code></strong>（絶対値）<br />
+              支払方向：<strong><code>Party2</code> (<code>party1</code>) &rarr; <code>Party1</code> (<code>party2</code>)</strong>
+            </td>
+            <td>
+              <i>S</i><sub>fix</sub> = 0.7500 USD/BRL のとき：<br />
+              Δ = 3,000,000 &times; 0.7500 &minus; 2,307,000 = <strong>&minus;57,000.00 USD</strong><br />
+              <code>quantity.value</code>: <strong><code>57000.00</code></strong>（絶対値）<br />
+              支払方向：<strong><code>Party2</code> (<code>party1</code>) &rarr; <code>Party1</code> (<code>party2</code>)</strong>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p style="font-size: 0.9rem; color: var(--text-muted);">
+        ※ <code>TransferBase</code>（親 <code>AssetFlowBase</code>：<code>product-common-settlement-type.rosetta:L21-L33</code>）の <code>quantity</code> は <code>NonNegativeQuantity</code> 型（<code>min: 0</code>、<code>base-math-type.rosetta:L30-L31</code>）であるため、算出値 Δ が負のときは必ず <strong><code>Abs(Δ)</code> を <code>quantity -> value</code> に設定し、<code>payerReceiver</code>（<code>PartyReferencePayerReceiver</code>）の支払側・受取側を反転</strong> させます。また <i>S</i><sub>fix</sub> = <i>F</i>（Δ = 0）の場合は資金移動が発生しないため、実務上は <code>TransferInstruction</code> を発行せず <code>Reset</code> のみで満期を完了するのが一般的です。
+      </p>
+
+      <h3>3-2. 推奨設計：決済通貨単一の <code>TransferInstruction</code> と <code>Qualify_CashTransfer</code></h3>
+      <p>
+        算出した差金金額を決済通貨（<code>USD</code>）1本の <code>ScheduledTransfer</code> として <code>TransferInstruction</code>（<code>event-common-type.rosetta:L162-L163</code>）に格納し、<code>Create_Transfer</code> を実行します。物理受渡 FX（2通貨同時移動）とは異なり、NDF では 1 回の決済につき <code>TransferState</code> が <strong>1件のみ</strong> であるため、<code>Qualify_CashTransfer</code>（<code>event-qualification-func.rosetta:L99-L115</code>）の件数式 <code>beforeTransfers count + transferInstructions count = afterTransfers count</code>（<code>1 + 1</code> ではなく <code>before + 1 = after</code>）と整合し、単独実行時に <strong><code>Qualify_CashTransfer = True</code></strong> と自動判定されます。
+      </p>
+
+      <div class="code-header">
+        <span>推奨 JSON パターン：fx-ex07 差金決済 TransferInstruction（Case A: 136,363.64 USD、Party1 &rarr; Party2）</span>
+      </div>
+      <pre><code><span class="cm">// BusinessEvent -> intent: "CashFlow"（単独 Transfer イベントの場合）</span>
+"primitiveInstruction": {
+  "transfer": {
+    "transferState": [
+      {
+        "transfer": {
+          "@type": "cdm.event.common.ScheduledTransfer",
+          "identifier": [ { "assignedIdentifier": [ { "identifier": { "@data": "TRF-NDF-20020411-01" } } ] } ],
+          "quantity": {
+            "value": 136363.64,
+            "unit": { "currency": { "@data": "USD" } }
+          },
+          "asset": {
+            "@type": "cdm.base.staticdata.asset.common.Cash",
+            "identifier": [ { "identifier": { "@data": "USD" }, "identifierType": "CurrencyCode" } ],
+            "assetType": "Cash"
+          },
+          "settlementDate": { "adjustedDate": { "@data": "2002-04-11" } },
+          "payerReceiver": {
+            "payerPartyReference":    { "@ref:external": "party2" }, <span class="cm">// fx-ex07 の Party1</span>
+            "receiverPartyReference": { "@ref:external": "party1" }  <span class="cm">// fx-ex07 の Party2</span>
+          },
+          "transferType": "Principal",
+          "payoutReference": { "@ref": "payout-ndf-1" }
+        },
+        "transferStatus": "Settled" <span class="cm">// 指図前〜受渡まで Pending / Instructed / Settled で遷移</span>
+      }
+    ]
+  }
+}</code></pre>
+
+      <div class="callout">
+        <div class="callout-title">💡 補足：<code>ScheduledTransferEnum</code> と <code>EventIntentEnum</code> の列挙値選択</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong><code>ScheduledTransfer -> transferType</code></strong>（<code>product-common-settlement-enum.rosetta:L10-L19</code>）：<code>ScheduledTransferEnum</code> には「NDF 差金決済」専用の列挙値が存在しません。契約上の <code>SettlementPayout</code> の予定決済（想定元本交換の純額決済）として <strong><code>Principal</code></strong> を採用するか、損益差額に着目して <code>Performance</code> を採用するかを業務規約で統一します（<code>transferType</code> は <code>1..1</code> 必須）。</li>
+          <li><strong><code>BusinessEvent -> intent</code></strong>（<code>event-common-enum.rosetta:L29</code>）：<code>CashFlow</code> の定義コメントには <em>"such intentEnum value shall not be used whenever a cash transfer is not stand-alone but is instead embedded in another Event as part of the composable modelling"</em> と明記されています。したがって、単独の差金決済イベントでは <code>intent: CashFlow</code> を設定でき、次の第4節で扱う「Fixing 日の <code>reset</code> + <code>transfer</code> 同時実行」では <code>CashFlow</code> を指定しません。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 4: Event Patterns & Create_TradeState Order -->
+    <section>
+      <h2>4. Fixing 日〜決済日のイベント設計パターン比較と <code>Create_TradeState</code> 適用順</h2>
+      <p>
+        Fixing 日（<code>2002-04-09</code>）にレートが確定してから、決済日（<code>2002-04-11</code>）に資金受渡が完了するまでのイベント構成には、実務システムの設計方針に応じて次の2つの正規パターンがあります。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 22%;">設計視点</th>
+            <th style="width: 39%;">パターン A：2イベント分離型（推奨基本形）<br /><code>Reset</code> イベント &rarr; 後続 <code>Transfer</code> イベント</th>
+            <th style="width: 39%;">パターン B：Fixing 日同時記録型（複合命令）<br />単一命令に <code>reset</code> + <code>transfer</code> を同梱</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>イベント構成</strong></td>
+            <td>
+              ① Fixing 日：<code>primitiveInstruction -> reset</code> のみ実行<br />
+              ② 指図／決済日：<code>primitiveInstruction -> transfer</code>（<code>Pending</code> / <code>Instructed</code> / <code>Settled</code>）を実行
+            </td>
+            <td>
+              ① Fixing 日：単一 <code>PrimitiveInstruction</code> に <code>reset</code> と <code>transfer</code>（受渡日 <code>2002-04-11</code>、<code>transferStatus: Pending</code> 等）を同時指定<br />
+              ② 決済日：<code>Settled</code> の <code>TransferState</code> で決済完了を記録
+            </td>
+          </tr>
+          <tr>
+            <td><strong><code>Qualify_*</code> の判定結果</strong></td>
+            <td>
+              ① Fixing 日：<strong><code>Qualify_Reset = True</code></strong><br />
+              ② 決済日：<strong><code>Qualify_CashTransfer = True</code></strong>（<code>intent: CashFlow</code> 併用可）
+            </td>
+            <td>
+              Fixing 日：<strong><code>Qualify_Reset = True</code></strong>（<code>Qualify_Reset</code> は <code>transferHistory</code> 増加を禁止しない）。<code>Qualify_CashTransfer</code> は <code>transfer only exists</code> 要件により <code>False</code>（<code>intent: CashFlow</code> は不可）
+            </td>
+          </tr>
+          <tr>
+            <td><strong>適するシステム要件</strong></td>
+            <td>
+              Reset と Transfer の 1 対 1 非対応原則（<code>docs/event-model.md:L614-L622</code>）に忠実に、イベント種別を厳密分離したい場合
+            </td>
+            <td>
+              Fixing 確定時点で確定した 2 営業日後の支払予定額（<code>136,363.64 USD</code>）を即座に <code>TradeState</code> 上で保持・監査したい場合
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-warning">
+        <div class="callout-title">⚠️ <code>Create_TradeState</code> の実行順序に注意（6番目 <code>transfer</code> &rarr; 7番目 <code>reset</code>）</div>
+        <p style="margin-bottom: 0;">
+          一次ソース <code>Create_TradeState</code>（<code>event-common-func.rosetta:L2198-L2207</code>）では、プリミティブ命令の適用順序が <strong>6番目：<code>transfer</code>（<code>Create_Transfer</code>）&rarr; 7番目：<code>reset</code>（<code>Create_Reset</code>）</strong> の順に固定されています。つまり、パターン B のように <code>reset</code> と <code>transfer</code> を同一の <code>PrimitiveInstruction</code> へ同梱して <code>Create_TradeState</code> を呼ぶ場合、<code>Create_Transfer</code> が実行される時点ではまだ <code>resetHistory</code> に今回の <code>Reset</code> が追記されていません（もっとも、<code>Create_Transfer</code> 自体は <code>transferState</code> をそのまま追記する関数であるため処理自体は成功します）。いずれのパターンでも、差金決済額の計算は <code>Create_TradeState</code> の外側（事前計算フェーズ）で確定させた上で命令に格納する設計が前提となります。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 5: NDS, Disruption & Gaps -->
+    <section>
+      <h2>5. NDS（2レッグ）の状態管理・価格ソース混乱対応・現行関数ギャップ総覧</h2>
+
+      <h3>5-1. NDS（Near / Far 2レッグ）の状態遷移と <code>payoutReference</code> の非対称性</h3>
+      <p>
+        Lesson 0005 で確認したとおり、NDS は 1 つの <code>Trade</code> 内に Near レッグ用・Far レッグ用の <strong>2つの <code>SettlementPayout</code></strong>（各々に <code>cashSettlementTerms</code> と <code>fxFixingDate</code>）を持ちます。ライフサイクル運用では、次の2点に注意して状態を管理します。
+      </p>
+      <ul>
+        <li>
+          <strong>Near レッグ完了後も <code>TradeState</code> を閉じず <code>priceQuantity</code> を維持する</strong>：<br />
+          Near レッグの Fixing 確定・差金決済（<code>Settled</code>）が完了しても、Far レッグの契約義務が残存しているため <code>positionState: Formed</code> を維持し、<code>tradeLot -> priceQuantity</code> も一切変更しません（Lesson 0010 の FX Swap と同一原則）。
+        </li>
+        <li>
+          <strong><code>ScheduledTransfer</code> と <code>Reset</code> における <code>payoutReference</code> の有無（非対称性）</strong>：<br />
+          <code>ScheduledTransfer</code>（<code>event-common-type.rosetta:L259-L260</code>）には <code>payoutReference Payout (0..1) [metadata reference]</code> が定義されているため、Near / Far どちらの <code>SettlementPayout</code> に対する差金決済かを一意に識別できます。一方、<strong><code>Reset</code> 型（<code>event-common-type.rosetta:L223-L233</code>）には <code>payoutReference</code> 属性が存在しません</strong>。そのため NDS の <code>resetHistory</code> では、<code>resetDate</code>（Near の Fixing 日か Far の Fixing 日か）および <code>observations -> observationIdentifier</code> によって対象レッグを識別し、監査上の関連付けを行います。
+        </li>
+      </ul>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 18%;">時点（NDS）</th>
+            <th style="width: 22%;"><code>TradeState -> state</code></th>
+            <th style="width: 28%;"><code>resetHistory</code></th>
+            <th style="width: 32%;"><code>transferHistory</code></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>① 約定成立</strong></td>
+            <td><code>Formed</code></td>
+            <td><code>[]</code></td>
+            <td><code>[]</code></td>
+          </tr>
+          <tr>
+            <td><strong>② Near Fixing</strong></td>
+            <td><code>Formed</code>（<code>priceQuantity</code> 不変）</td>
+            <td>Near 用 <code>Reset</code> 追記（<code>resetDate</code> = Near Fixing 日）</td>
+            <td>空、または Near 差金 <code>TransferState</code>（<code>Pending</code>, <code>payoutReference: Near</code>）</td>
+          </tr>
+          <tr>
+            <td><strong>③ Near 決済完了</strong></td>
+            <td><strong><code>Formed</code> 維持</strong>（Far 残存）</td>
+            <td>Near 用 <code>Reset</code> 保持</td>
+            <td>Near 差金 <code>TransferState</code>（決済通貨 1 本のみ, <code>Settled</code>, <code>payoutReference: Near</code>）</td>
+          </tr>
+          <tr>
+            <td><strong>④ Far Fixing &rarr; 決済完了</strong></td>
+            <td>全決済完了（終了管理時は <code>Closed / Matured</code>）</td>
+            <td>累計 2 件（Near 用・Far 用 <code>Reset</code>）</td>
+            <td>累計 2 件（Near 1 本 + Far 1 本, 各 <code>payoutReference</code> 付）</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>5-2. 価格ソース混乱（<code>PriceSourceDisruption</code> / <code>FallbackReferencePrice</code>）時の Fixing 対応</h3>
+      <p>
+        検証済み JSON <code>fx-ex28-non-deliverable-w-disruption.json</code> や <code>observable-asset-type.rosetta:L306-L325, L417-L420, L448-L450</code> に定義されているとおり、通常の公定レート（<code>SettlementRateOption</code>）が市場混乱等により取得できない場合、<code>CashSettlementTerms</code> 上の <code>priceSourceDisruption -> fallbackReferencePrice</code>（<code>FallbackReferencePrice</code>）の優先順に従って Fixing レートを決定します。
+      </p>
+      <ul>
+        <li>
+          <strong><code>valuationPostponement</code>（<code>ValuationPostponement</code>, <code>observable-asset-type.rosetta:L322-L325</code>）</strong>：<code>maximumDaysOfPostponement</code> 営業日を上限としてレート取得を延期。実際に取得できた日の <code>Observation -> observationIdentifier -> observationDate</code> と <code>Reset -> resetDate</code> に延期後の日付を記録します（注：<code>Reset -> rateRecordDate</code>［<code>event-common-type.rosetta:L227</code>］は定義コメント上 IBOR の後決め Fallback Rate 向け属性ですが、予定日との差異を管理したい場合の参照用日付として位置付けが整理されています）。
+        </li>
+        <li>
+          <strong><code>fallBackSettlementRateOption</code>（<code>SettlementRateOptionEnum</code>, <code>observable-asset-type.rosetta:L309</code>）</strong>：代替の公定レートソース（例：別の中銀・EMTA 画面）から取得し、<code>Observation -> observationIdentifier -> informationSource</code> に実際の取得元を記録します。
+        </li>
+        <li>
+          <strong><code>fallbackSurveyValuationPostponement</code> / リファレンスバンク照会</strong>：複数リファレンスバンクのクオートを平均して Fixing レートを算出する場合、<code>Reset -> observations</code> に複数件の <code>Observation</code> を参照することになります。このとき <code>observations count &gt; 1</code> となるため、<strong><code>condition AveragingMethodologyExists</code>（<code>event-common-type.rosetta:L232-L233</code>）により <code>Reset -> averagingMethodology</code>（<code>AveragingCalculation</code>）の指定が必須</strong> になります。
+        </li>
+        <li>
+          <strong><code>calculationAgentDetermination</code>（<code>CalculationAgent</code>, <code>observable-asset-type.rosetta:L312, L318-L320</code>）</strong>：<code>condition FallbackCalculationAgent</code> により <code>calculationAgentParty</code> を指定する場合は <code>AncillaryRoleEnum -> CalculationAgentFallback</code> が必須となります。決定されたレートは外部ソース取得ではないため <code>Observation</code> の <code>determinationMethodology</code> 等で算出根拠を残します。
+        </li>
+      </ul>
+
+      <h3>5-3. NDF / NDS ライフサイクル関連型・関数・ギャップ総覧</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 28%;">対象（<code>.rosetta</code> 定義）</th>
+            <th style="width: 18%;">区分</th>
+            <th style="width: 54%;">NDF / NDS ライフサイクルでの挙動と設計上の確認点</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>Create_Reset</code><br /><span class="cite-badge">event-common-func.rosetta:L623</span></td>
+            <td>状態遷移関数<br />（対応済）</td>
+            <td><code>ResetInstruction -> reset</code> を <code>resetHistory</code> へ追記。<code>trade</code> および <code>priceQuantity</code> は変更しない。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_Reset</code><br /><span class="cite-badge">event-qualification-func.rosetta:L659</span></td>
+            <td>認定関数<br />（対応済）</td>
+            <td><code>after count = 1</code>、<code>before -> trade = after -> trade</code>、<code>resetHistory count + 1</code> で <code>True</code>。<code>transfer</code> 同梱時も <code>True</code>。</td>
+          </tr>
+          <tr>
+            <td><code>Create_Transfer</code><br /><span class="cite-badge">event-common-func.rosetta:L651</span></td>
+            <td>状態遷移関数<br />（対応済）</td>
+            <td>決済通貨 1 本の <code>TransferState</code> を <code>transferHistory</code> へ追記。<code>Settled</code> 自動遷移は証券貸借のみのため FX では元状態を維持。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_CashTransfer</code><br /><span class="cite-badge">event-qualification-func.rosetta:L99</span></td>
+            <td>認定関数<br />（NDF で <code>True</code>）</td>
+            <td><code>transfer only exists</code> かつ決済通貨 1 本（<code>1</code> 命令 <code>1</code> 件）のため、NDF / NDS 単独決済では件数式が一致し <code>True</code>。</td>
+          </tr>
+          <tr>
+            <td><code>CalculateReset</code> / <code>ResolveReset</code><br /><span class="cite-badge">event-common-func.rosetta:L202, L579</span></td>
+            <td>計算／拡張枠<br />（FX 未実装）</td>
+            <td><code>CalculateReset</code> は金利・パフォーマンスのみ分岐実装。NDF では <code>ResolveReset</code> の外部実装または呼出側で <code>Reset</code> を構築。</td>
+          </tr>
+          <tr>
+            <td><code>CalculateTransfer</code> / <code>ResolveTransfer</code><br /><span class="cite-badge">event-common-func.rosetta:L635, L762</span></td>
+            <td>計算関数<br />（FX 未実装）</td>
+            <td><code>SettlementPayout</code> の分岐なし。呼出側でクオート基準に応じた差金（<code>Abs(Δ)</code>）と <code>PartyReferencePayerReceiver</code> を算出。</td>
+          </tr>
+          <tr>
+            <td><code>Reset</code> 型の参照属性<br /><span class="cite-badge">event-common-type.rosetta:L223</span></td>
+            <td>モデル構造<br />（<code>docs/</code> 差分）</td>
+            <td><code>ScheduledTransfer</code> と異なり <code>payoutReference</code> が不在。NDS の 2 レッグ識別は <code>resetDate</code> と <code>ObservationIdentifier</code> で行う。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 6: Interactive Mapping Exercise -->
+    <section>
+      <h2>6. 実践演習①：NDF / NDS ライフサイクル実務シナリオ &harr; CDM マッピング検証</h2>
+      <p>
+        各 NDF / NDS の実務シナリオに対し、一次ソースの型・制約・関数仕様に適合する正規の CDM 構成を選択して「検証」を押してください。
+      </p>
+
+      <div class="mapping-container">
+        <!-- Mapping 1 -->
+        <div class="mapping-item"
+          data-answer="独立ルート型 Observation（observedValue: Price 44.00 INR per USD, observable: ForeignExchangeRateIndex, observationDate: 2002-04-09, informationSource: Reuters/RBIB）を生成し、Reset -> observations から参照する"
+          data-explanation="<code>Observation</code>（<code>observable-event-type.rosetta:L102-L114</code>）は <code>[rootType]</code> かつ <code>[metadata key]</code> として取引の外で独立生成し、<code>observedValue</code> に単一値 <code>Price</code>、<code>observationIdentifier -> observable</code> に <code>ForeignExchangeRateIndex</code>（<code>observable-asset-type.rosetta:L43-L50</code>）を設定します。取引側は <code>Reset -> observations [metadata reference]</code> で参照します。">
+          <div class="mapping-prompt">
+            演習 1：<code>fx-ex07</code>（USD/INR NDF）のフィキシング日（<code>2002-04-09</code>）に Reuters <code>RBIB</code> で観測したスポットレート <code>44.00 INR/USD</code> を、CDM の市場データとして正規に表現し取引へ紐づける構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="TradeState -> observationHistory 内に ObservationEvent として 44.00 INR/USD を直接追加し、resetHistory は空のままにする">TradeState -> observationHistory 内に ObservationEvent として 44.00 INR/USD を直接追加し、resetHistory は空のままにする</option>
+              <option value="独立ルート型 Observation（observedValue: Price 44.00 INR per USD, observable: ForeignExchangeRateIndex, observationDate: 2002-04-09, informationSource: Reuters/RBIB）を生成し、Reset -> observations から参照する">独立ルート型 Observation（observedValue: Price 44.00 INR per USD, observable: ForeignExchangeRateIndex, observationDate: 2002-04-09, informationSource: Reuters/RBIB）を生成し、Reset -> observations から参照する</option>
+              <option value="tradeLot -> priceQuantity -> price[0] -> datedValue に 2002-04-09 の値 44.00 を追記し、Observation 型は作成しない">tradeLot -> priceQuantity -> price[0] -> datedValue に 2002-04-09 の値 44.00 を追記し、Observation 型は作成しない</option>
+              <option value="ResetInstruction の payoutReference に SettlementPayout を設定し、CalculateReset を呼べば Observation も自動生成される">ResetInstruction の payoutReference に SettlementPayout を設定し、CalculateReset を呼べば Observation も自動生成される</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 2 -->
+        <div class="mapping-item"
+          data-answer="ScheduledTransfer（asset: Cash [USD], quantity: 57,000.00 USD, payerReceiver: Party2 [party1] -> Party1 [party2], payoutReference 付与）を1本構築する"
+          data-explanation="<code>fx-ex28</code> は <code>USD per BRL</code>（参照通貨 <code>BRL</code> が基準通貨）のため、<code>Party1</code> から <code>Party2</code> への純支払額は Δ = 3,000,000 &times; (0.7500 &minus; 0.7690) = &minus;57,000.00 USD です。<code>TransferBase -> quantity</code> は非負（<code>NonNegativeQuantity</code>）が必須のため絶対値 <code>57,000.00 USD</code> を設定し、<code>PartyReferencePayerReceiver</code> を反転させて <code>Party2 (party1) &rarr; Party1 (party2)</code> とします。">
+          <div class="mapping-prompt">
+            演習 2：<code>fx-ex28</code>（BRL/USD NDF、<code>quantity: 3,000,000 BRL</code>、<code>F = 0.7690 USD/BRL</code>、<code>derivedQuantity: 2,307,000 USD</code>、<code>payer: Party1 [party2]</code>、<code>receiver: Party2 [party1]</code>）において、Fixing レートが <i>S</i><sub>fix</sub> = <code>0.7500 USD/BRL</code> となった場合の正規の差金決済 <code>Transfer</code> 構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="ScheduledTransfer（asset: Cash [USD], quantity: -57,000.00 USD, payerReceiver: Party1 [party2] -> Party2 [party1]）を1本構築する">ScheduledTransfer（asset: Cash [USD], quantity: -57,000.00 USD, payerReceiver: Party1 [party2] -> Party2 [party1]）を1本構築する</option>
+              <option value="BRL 3,000,000（Party1 -> Party2）と USD 2,250,000（Party2 -> Party1）の2本の ScheduledTransfer を構築する">BRL 3,000,000（Party1 -> Party2）と USD 2,250,000（Party2 -> Party1）の2本の ScheduledTransfer を構築する</option>
+              <option value="ScheduledTransfer（asset: Cash [USD], quantity: 57,000.00 USD, payerReceiver: Party2 [party1] -> Party1 [party2], payoutReference 付与）を1本構築する">ScheduledTransfer（asset: Cash [USD], quantity: 57,000.00 USD, payerReceiver: Party2 [party1] -> Party1 [party2], payoutReference 付与）を1本構築する</option>
+              <option value="ScheduledTransfer（asset: Cash [USD], quantity: 76,000.00 USD, payerReceiver: Party1 [party2] -> Party2 [party1]）を1本構築する">ScheduledTransfer（asset: Cash [USD], quantity: 76,000.00 USD, payerReceiver: Party1 [party2] -> Party2 [party1]）を1本構築する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 3 -->
+        <div class="mapping-item"
+          data-answer="Trade（priceQuantity と cashSettlementAmount）は変更せず、resetHistory に確定レート Reset を追記し、transferHistory に settlementDate: 2002-04-11・transferStatus: Pending（または Instructed）の差金 TransferState を追記する"
+          data-explanation="<code>Qualify_Reset</code>（<code>event-qualification-func.rosetta:L670</code>）は <code>beforeTradeState -> trade = afterTradeState -> trade</code> を要求するため、約定条件（<code>priceQuantity</code> や <code>cashSettlementAmount</code>）を改変してはなりません。また <code>Reset</code> には金額属性がないため、確定した将来受渡の差金金額は <code>transferHistory</code> に <code>Pending / Instructed</code> 状態で記録します（または決済イベントを分離して後日追記します）。">
+          <div class="mapping-prompt">
+            演習 3：NDF のフィキシング日に確定レート（<code>44.00</code>）だけでなく、2営業日後（<code>2002-04-11</code>）に受渡予定の確定差金金額（<code>136,363.64 USD</code>）も当日の <code>TradeState</code> 上で直ちに保持し、かつ <code>Qualify_Reset</code> を真にしたい。正規の記録方法は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="CashSettlementTerms -> cashSettlementAmount に 136,363.64 USD を書き込み、resetHistory には何も追記しない">CashSettlementTerms -> cashSettlementAmount に 136,363.64 USD を書き込み、resetHistory には何も追記しない</option>
+              <option value="Trade（priceQuantity と cashSettlementAmount）は変更せず、resetHistory に確定レート Reset を追記し、transferHistory に settlementDate: 2002-04-11・transferStatus: Pending（または Instructed）の差金 TransferState を追記する">Trade（priceQuantity と cashSettlementAmount）は変更せず、resetHistory に確定レート Reset を追記し、transferHistory に settlementDate: 2002-04-11・transferStatus: Pending（または Instructed）の差金 TransferState を追記する</option>
+              <option value="tradeLot -> priceQuantity -> price[0] を 44.00 に更新し、derivedQuantity を差額 136,363.64 USD に書き換える">tradeLot -> priceQuantity -> price[0] を 44.00 に更新し、derivedQuantity を差額 136,363.64 USD に書き換える</option>
+              <option value="Reset 型の resetValue に 136,363.64 USD を直接格納し、為替レート 44.00 は transferHistory 側へ格納する">Reset 型の resetValue に 136,363.64 USD を直接格納し、為替レート 44.00 は transferHistory 側へ格納する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 4 -->
+        <div class="mapping-item"
+          data-answer="positionState: Formed と priceQuantity を維持し、resetHistory に Near 用 Reset（resetDate で識別）を保持した上で、transferHistory に payoutReference で Near の SettlementPayout を指す決済通貨1本の ScheduledTransfer（Settled）を追記する"
+          data-explanation="NDS では Near レッグ完了後も Far レッグが残存するため、<code>TradeState</code> は <code>Closed</code> にせず <code>priceQuantity</code> も維持します。<code>Reset</code> には <code>payoutReference</code> がないため <code>resetDate</code> と <code>ObservationIdentifier</code> で Near を識別し、<code>ScheduledTransfer</code> には <code>payoutReference</code> で Near の <code>SettlementPayout</code> を明示します。">
+          <div class="mapping-prompt">
+            演習 4：USD/KRW NDS（Near・Far の 2 つの <code>SettlementPayout</code> を持つ 1 取引）について、Near レッグの Fixing 確定および決済通貨（<code>USD</code>）での差金受渡が完了した直後（Far は未到来）の正規の状態管理は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Near の Reset に payoutReference で Near を指定し、QuantityChange(Replace, 0.0 USD) で Near 側の数量をゼロ化する">Near の Reset に payoutReference で Near を指定し、QuantityChange(Replace, 0.0 USD) で Near 側の数量をゼロ化する</option>
+              <option value="Near レッグ完了時点で TradeState を Closed / Matured とし、Far レッグ用に別の Trade を新規約定する">Near レッグ完了時点で TradeState を Closed / Matured とし、Far レッグ用に別の Trade を新規約定する</option>
+              <option value="positionState: Formed と priceQuantity を維持し、resetHistory に Near 用 Reset（resetDate で識別）を保持した上で、transferHistory に payoutReference で Near の SettlementPayout を指す決済通貨1本の ScheduledTransfer（Settled）を追記する">positionState: Formed と priceQuantity を維持し、resetHistory に Near 用 Reset（resetDate で識別）を保持した上で、transferHistory に payoutReference で Near の SettlementPayout を指す決済通貨1本の ScheduledTransfer（Settled）を追記する</option>
+              <option value="Near の transferHistory には USD と KRW の 2 本の ScheduledTransfer を記録し、resetHistory は Far 完了時まで空にしておく">Near の transferHistory には USD と KRW の 2 本の ScheduledTransfer を記録し、resetHistory は Far 完了時まで空にしておく</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 5 -->
+        <div class="mapping-item"
+          data-answer="4件の Observation を Reset -> observations へすべて参照させ、condition AveragingMethodologyExists に従って Reset -> averagingMethodology を必ず指定する"
+          data-explanation="<code>Reset</code>（<code>event-common-type.rosetta:L232-L233</code>）の <code>condition AveragingMethodologyExists</code> は <code>if observations count &gt; 1 then averagingMethodology exists</code> と規定しています。複数の銀行クオート（<code>Observation</code>）を集約して 1 つの <code>resetValue</code> を確定する場合、<code>averagingMethodology</code> の設定が必須です。">
+          <div class="mapping-prompt">
+            演習 5：価格ソース混乱（<code>PriceSourceDisruption</code>）により公定レートが公表されず、フォールバック手順として 4 行のリファレンスバンクのクオート（4件の <code>Observation</code>）を平均して <code>resetValue</code> を確定した。<code>Reset</code> 構築時の必須要件は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="4件の Observation ごとに 4個の Reset を作成し、1イベントで resetHistory に 4件同時追記して Qualify_Reset を通す">4件の Observation ごとに 4個の Reset を作成し、1イベントで resetHistory に 4件同時追記して Qualify_Reset を通す</option>
+              <option value="4件の Observation を Reset -> observations へすべて参照させ、condition AveragingMethodologyExists に従って Reset -> averagingMethodology を必ず指定する">4件の Observation を Reset -> observations へすべて参照させ、condition AveragingMethodologyExists に従って Reset -> averagingMethodology を必ず指定する</option>
+              <option value="averagingMethodology はアジアンのみ対象のため省略し、observations には代表1行の Observation のみを参照させる">averagingMethodology はアジアンのみ対象のため省略し、observations には代表1行の Observation のみを参照させる</option>
+              <option value="4件の平均計算は ResolveObservationAverage ではなく CalculateTransfer へ渡せば SettlementPayout から自動集計される">4件の平均計算は ResolveObservationAverage ではなく CalculateTransfer へ渡せば SettlementPayout から自動集計される</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 7: Retrieval Practice Quiz -->
+    <section>
+      <h2>7. 実践演習②：記憶定着4択クイズ（Retrieval Practice）</h2>
+      <p>
+        上の本文を見ずに、一次ソースの型・制約・関数仕様を記憶から引き出して回答してください（選択肢をクリックすると即座にフィードバックが表示されます）。
+      </p>
+
+      <div class="quiz-container">
+        <!-- Q1: Correct = index 1 (All 4 options = 27 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>Observation</code>（<code>observable-event-type.rosetta:L102-L107</code>）は取引から独立した <code>[rootType]</code> として市場データ観測値を保持し、取引側の <code>TradeState -> resetHistory</code>（<code>Reset -> observations</code>）から参照されます。一方 <code>TradeState -> observationHistory</code> は <code>CreditEvent</code> / <code>CorporateAction</code> 専用であり為替レートは入りません。">
+          <div class="quiz-q-title">
+            Q1. CDM における市場データ観測型 <code>Observation</code> の設計上の位置付けとして一次ソースと一致するものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">取引毎の独立型として定義し離散事由の観測履歴に格納する</button>
+            <button class="quiz-option-btn">取引外の独立型として定義しリセット履歴から参照して使う</button>
+            <button class="quiz-option-btn">約定ロット配下に定義し決済通貨の換算額を毎回上書きする</button>
+            <button class="quiz-option-btn">条件変更命令内に定義し現金決済額属性へ直接値を反映する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q2: Correct = index 3 (All 4 options = 28 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="<code>Qualify_Reset</code>（<code>event-qualification-func.rosetta:L666-L671</code>）は <code>after count = 1</code>・<code>beforeTradeState -> trade = afterTradeState -> trade</code>・<code>resetHistory count + 1</code> の3条件を検査します。Fixing 確定時に <code>priceQuantity</code> や <code>cashSettlementAmount</code> を書き換えると <code>trade</code> 不変条件に反します。">
+          <div class="quiz-q-title">
+            Q2. <code>Create_Reset</code> および <code>Qualify_Reset</code> の一次ソース仕様に関する説明として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">価格数量と商品属性を観測値で置換し履歴数を二件以上増やす</button>
+            <button class="quiz-option-btn">現金決済条件へ確定差金を書き込み新規の取引を分割生成する</button>
+            <button class="quiz-option-btn">決済履歴の件数不変と取引状態の自動決済済み遷移を必須要件</button>
+            <button class="quiz-option-btn">取引本体を変更せずリセット履歴を一件のみ追加して認定する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q3: Correct = index 0 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="参照通貨（例：<code>BRL</code>）が基準通貨（<code>perUnitOf</code>）の NDF では、基準通貨の計算上の受渡方向（<code>payerReceiver</code>）をもとに <i>N</i><sub>BRL</sub> &times; <i>S</i><sub>fix</sub> &minus; <i>N</i><sub>USD</sub> の乗算で差金（USD）を算出します。算出額が負のときは <code>NonNegativeQuantity</code> 制約に従い絶対値を取り <code>PartyReferencePayerReceiver</code> の方向を反転させます。">
+          <div class="quiz-q-title">
+            Q3. 参照通貨が基準通貨（<code>perUnitOf</code>）の NDF（例：<code>fx-ex28</code> の <code>USD per BRL</code>）の差金決済額算出と <code>Transfer</code> 構築について正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">参照通貨に乗算し負値時は絶対値と支払受取の反転で表現する</button>
+            <button class="quiz-option-btn">参照通貨で除算し負値時は数量属性へ負符号のまま直接設定だ</button>
+            <button class="quiz-option-btn">参照通貨と決済通貨の双方で元本全額の移動履歴を二本生成だ</button>
+            <button class="quiz-option-btn">差金が零円でも金額零の確定移動と状態閉鎖の発行が必須要件</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q4: Correct = index 2 (All 4 options = 28 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="NDF の差金決済では決済通貨 1 本のみの <code>TransferState</code> を生成するため、単独の <code>TransferInstruction</code> で <code>Qualify_CashTransfer</code>（<code>event-qualification-func.rosetta:L113</code>）の件数式 <code>before + 1 = after</code> が成立します。また <code>Create_TradeState</code>（<code>event-common-func.rosetta:L2198-L2207</code>）では <code>transfer</code>（6番目）の後に <code>reset</code>（7番目）が適用されます。">
+          <div class="quiz-q-title">
+            Q4. NDF 差金決済における <code>Qualify_CashTransfer</code> の挙動および <code>Create_TradeState</code> での適用順序として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">単一通貨でも件数式が不整合となるために判定は偽を返却する</button>
+            <button class="quiz-option-btn">リセットが決済より先に実行されて決済額を自動で算出し追記</button>
+            <button class="quiz-option-btn">決済通貨一本の単独実行なら判定は真で決済の後にリセットだ</button>
+            <button class="quiz-option-btn">リセットと同梱する複合命令でも現金移動の意図が必須設定だ</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q5: Correct = index 0 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="現行 <code>.rosetta</code>（<code>event-common-type.rosetta:L144-L151, L223-L233</code>）では、<code>Reset</code> および <code>ResetInstruction</code> に <code>payout</code> 参照属性は存在しません（<code>docs/event-model.md:L590-L592</code> との差分）。<code>payoutReference</code> を持つのは <code>ScheduledTransfer</code>（<code>event-common-type.rosetta:L259-L260</code>）側であり、NDS の <code>resetHistory</code> では <code>resetDate</code> や <code>ObservationIdentifier</code> でレッグを識別します。">
+          <div class="quiz-q-title">
+            Q5. NDS（2レッグ）の <code>resetHistory</code> / <code>transferHistory</code> 管理および <code>docs/event-model.md</code> との差分について正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">リセット型にペイアウト参照は無く決定日と観測識別子で区別だ</button>
+            <button class="quiz-option-btn">リセット命令にペイアウト参照が必須で決済履歴には参照が無い</button>
+            <button class="quiz-option-btn">期近決済完了時に数量を零化し期先残存のまま状態を閉鎖へ更新</button>
+            <button class="quiz-option-btn">リセット型へ契約条件変更を含めて約定レートを観測値へ置換だ</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q6: Correct = index 3 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="<code>CalculateReset</code>（<code>event-common-func.rosetta:L579-L621</code>）および <code>ResolveTransfer</code>（<code>event-common-func.rosetta:L762-L790</code>）は <code>SettlementPayout</code> の分岐を持たないため、NDF/NDS では外部実装または呼出側で構築します。また複数 <code>Observation</code> を参照する場合（<code>observations count &gt; 1</code>）は <code>condition AveragingMethodologyExists</code>（<code>event-common-type.rosetta:L232-L233</code>）により <code>averagingMethodology</code> が必須となります。">
+          <div class="quiz-q-title">
+            Q6. 現行 CDM 関数の NDF/NDS 対応範囲および複数観測時の <code>Reset</code> 制約について正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">計算関数が決済ペイアウトに対応し複数観測でも平均指定不要だ</button>
+            <button class="quiz-option-btn">決済額算出関数が差金額を自動計算し証券貸借の決済状態へ遷移</button>
+            <button class="quiz-option-btn">単一観測でも平均計算手法が必須であり複数観測時は指定禁止だ</button>
+            <button class="quiz-option-btn">計算関数は決済ペイアウト未対応で複数観測時は平均手法が必須</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer: Primary Source Recommendation & Agent Reminder -->
+    <footer class="lesson-footer">
+      <div class="callout">
+        <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>観測・リセット・決済の型定義</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/observable-event-type.rosetta</code>（<code>Observation</code> / <code>ObservationIdentifier</code> / <code>ResolveObservation</code> L102-L125）、<code>observable-asset-type.rosetta</code>（<code>ForeignExchangeRateIndex</code> L43-L50、<code>PriceSchedule</code> / <code>Price</code> L135-L207、<code>FallbackReferencePrice</code> / <code>ValuationPostponement</code> / <code>PriceSourceDisruption</code> L306-L325, L448-L450）、<code>event-common-type.rosetta</code>（<code>ResetInstruction</code> / <code>CalculateResetInstruction</code> L144-L151、<code>TransferInstruction</code> L162-L163、<code>TradeState</code> / <code>ObservationEvent</code> / <code>Reset</code> L198-L234、<code>ScheduledTransfer</code> / <code>TransferBase</code> L257-L274）、<code>product-common-settlement-type.rosetta</code>（<code>AssetFlowBase</code> L21-L33、<code>CashSettlementTerms</code> L108-L151、<code>FxFixingDate</code> L270-L286）
+          </li>
+          <li>
+            <strong>列挙型</strong>：<code>event-common-enum.rosetta</code>（<code>EventIntentEnum</code> L27-L50、<code>TransferStatusEnum</code> L66-L71）、<code>product-common-settlement-enum.rosetta</code>（<code>ScheduledTransferEnum</code> L10-L19）、<code>base-staticdata-asset-common-enum.rosetta</code>（<code>AssetClassEnum</code> L6-L12）
+          </li>
+          <li>
+            <strong>状態遷移・計算・Qualification 関数</strong>：<code>event-common-func.rosetta</code>（<code>ResolveReset</code> L202-L208、<code>CalculateReset</code> L579-L621、<code>Create_Reset</code> L623-L633、<code>CalculateTransfer</code> L635-L649、<code>Create_Transfer</code> L651-L672、<code>ResolveTransfer</code> L762-L790、<code>Create_TradeState</code> L2147-L2250）、<code>event-qualification-func.rosetta</code>（<code>Qualify_CashTransfer</code> L99-L115、<code>Qualify_Reset</code> L659-L672）、<code>observable-event-func.rosetta</code>（<code>Create_AssetReset</code> / <code>ResolveObservationAverage</code> L27-L61）
+          </li>
+          <li>
+            <strong>検証済み実データ JSON・二次資料（差分確認）</strong>：<code>resources/ingest/output/fpml-confirmation-to-trade-state/fpml-5-13-products-fx-derivatives/fx-ex07-non-deliverable-forward.json</code>、<code>fx-ex28-non-deliverable-w-disruption.json</code>、<code>fx-ex30-variance-swap.json</code>（<code>ForeignExchangeRateIndex</code> 構造例）、<code>resources/functions/sec-lending/create-security-lending-invoice-func-output.json</code>（<code>resetHistory</code> 出力例 L355-L470）、<code>common-domain-model/docs/event-model.md</code>（L586-L628）
+          </li>
+        </ul>
+      </div>
+
+      <div class="callout callout-mission">
+        <div class="callout-title">💬 講師（エージェント）への質問・次のステップ</div>
+        <p style="margin-bottom: 0;">
+          今回の内容（<code>Observation</code> と <code>Reset</code> の責務分離、クオート基準別の差金決済額計算と <code>PartyReferencePayerReceiver</code> の反転、2イベント分離型 vs 同時追記型と <code>Create_TradeState</code> の実行順、NDS の <code>payoutReference</code> 非対称性、価格ソース混乱時のフォールバック対応など）について疑問点や実務データのマッピング相談があれば、いつでもチャットで質問してください。<br />
+          理解が固まったら、次は <strong>Phase 4・Lesson 0012（為替オプション① Vanilla / NDO のライフサイクル：<code>ExerciseInstruction</code> と <code>Create_Exercise</code> / <code>Qualify_Exercise</code>、現物決済オプション行使時の Replacement Trade 生成と Put 行使時の方向反転 <code>Update_ProductDirection</code>、NDO 差金決済行使、および権利消滅 Expiry）</strong> へ進みましょう。
+        </p>
+      </div>
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>
