@@ -136,7 +136,7 @@
       <div class="lesson-meta">Course Index · FINOS CDM FX Derivatives &amp; Collateral</div>
       <h1>FINOS CDM 為替系取引データ設計カリキュラム</h1>
       <p class="lesson-subtitle">
-        金融取引・契約の実務データ（為替デリバティブおよびISDA/CSA・担保）を、CDMの一次ソース（<code>common-domain-model/rosetta-source</code>）の型・属性・制約（<code>condition</code>）に基づいて正確に読み解き、データマッピング・設計・レビューを独力で遂行するためのトップダウン学習コース（全5フェーズ・14レッスン）です。
+        金融取引・契約の実務データ（為替デリバティブおよびISDA/CSA・担保）を、CDMの一次ソース（<code>common-domain-model/rosetta-source</code>）の型・属性・制約（<code>condition</code>）に基づいて正確に読み解き、データマッピング・設計・レビューを独力で遂行するためのトップダウン学習コース（全5フェーズ・15レッスン）です。
       </p>
     </header>
 
@@ -467,16 +467,36 @@
               <span class="card-num">LESSON 0013</span>
               <span class="status-pill planned">予定</span>
             </div>
-            <h3 class="card-title">為替オプション② アジアン・バリア・マルチフォワードのライフサイクル</h3>
+            <h3 class="card-title">為替オプション② アジアン・バリア・ギャップのライフサイクル</h3>
             <p class="card-desc">
               アジアンの複数回観測（<code>observations</code> と <code>averagingMethodology</code> による <code>Reset</code>）、バリア到達時の
-              Knock-out / Knock-in 遷移、およびマルチフォワードの期日別一部行使（Partial Exercise）の状態変化を検証。
+              Knock-out / Knock-in 遷移、ギャップオプションのトリガー <i>K</i><sub>2</sub> 判定とストライク <i>K</i><sub>1</sub> での権利行使を検証。
             </p>
           </div>
           <div class="card-tags">
             <code>averagingMethodology</code>
             <code>Trigger / Barrier</code>
+            <code>Gap Option</code>
+            <code>Reset</code>
+          </div>
+        </div>
+
+        <div class="lesson-card upcoming">
+          <div>
+            <div class="card-header-row">
+              <span class="card-num">LESSON 0014</span>
+              <span class="status-pill planned">予定</span>
+            </div>
+            <h3 class="card-title">シンセティック・マルチフォワードのライフサイクル（期日別一部行使・Call/Put 消滅）</h3>
+            <p class="card-desc">
+              Lesson 0008 の3つのマッピング設計パターン（単一 <code>Trade</code> 複数 <code>OptionPayout</code>、<code>CalculationSchedule</code>、<code>packageReference</code>）ごとに、期日別一部行使（Partial Exercise）、同一期日 Call/Put ペアの一方行使と対向レッグの権利消滅（Expiry）、残高・決済状態管理を比較。
+            </p>
+          </div>
+          <div class="card-tags">
             <code>Partial Exercise</code>
+            <code>Call / Put Expiry</code>
+            <code>Multi-Payout</code>
+            <code>packageReference</code>
           </div>
         </div>
       </div>
@@ -489,7 +509,7 @@
         <div class="lesson-card upcoming">
           <div>
             <div class="card-header-row">
-              <span class="card-num">LESSON 0014</span>
+              <span class="card-num">LESSON 0015</span>
               <span class="status-pill planned">予定</span>
             </div>
             <h3 class="card-title">ISDA Master Agreement / CSA・適格担保・担保プロセス</h3>

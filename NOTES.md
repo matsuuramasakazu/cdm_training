@@ -10,7 +10,7 @@
 - すべての解説・図解・演習には根拠となる `.rosetta` ファイル名・型名・行番号を明記する。
 - `common-domain-model/docs/` 等の二次資料を参照する際は必ず `.rosetta` で裏付けを取り、もし `docs/` 側に古い記述や不整合があれば **「※ドキュメントとの差分・注意点」** として明示する。
 
-## 3. カリキュラム全体マップ（全5フェーズ・14レッスン）
+## 3. カリキュラム全体マップ（全5フェーズ・15レッスン）
 - **Phase 1: 全体鳥瞰と `.rosetta` 読解の基礎（コア構造：Event & TradeState）**
   - Lesson 0001: 為替取引で掴むCDMの全体鳥瞰図（`WorkflowStep` → `BusinessEvent` → `TradeState` → `Trade` → `Product`）と `.rosetta` 最小文法
 - **Phase 2: 為替取引で紐解く `Trade` と `PriceQuantity` の仕組み（Base & Observable）**
@@ -27,9 +27,10 @@
   - Lesson 0010: FX Spot / Forward / Swap のライフサイクル（2通貨の物理受渡決済 `Transfer` / `transferHistory`、期日延長 `Create_RollPrimitiveInstruction`、受取分割 `Create_ShapingInstruction`、FX Swap Near/Far レッグの決済状態管理）
   - Lesson 0011: NDF / NDS のライフサイクル（Fixing観測 `Observation` と `ResetInstruction` / `Create_Reset` による `resetHistory` 記録、約定レートと `resetValue` からの差金決済額算出および決済通貨単一の `TransferInstruction` 生成）
   - Lesson 0012: 為替オプション① Vanilla / NDO のライフサイクル（`ExerciseInstruction` と `Create_Exercise` / `Qualify_Exercise`、現物決済オプション行使時の Replacement Trade 生成と Put 行使時の方向反転 `Update_ProductDirection`、NDO差金決済行使の `QuantityChange` + `Transfer`、権利消滅 Expiry）
-  - Lesson 0013: 為替オプション② アジアン・バリア・マルチフォワードのライフサイクル（アジアンの複数回観測 `observations` と `averagingMethodology` による `Reset`、バリア到達時の Knock-out / Knock-in 状態遷移、マルチフォワードの期日別一部行使 Partial Exercise）
+  - Lesson 0013: 為替オプション② アジアン・バリア・ギャップのライフサイクル（アジアンの複数回観測 `observations` と `averagingMethodology` による `Reset`、バリア到達時の Knock-out / Knock-in 状態遷移、ギャップオプションのトリガー $K_2$ 判定とストライク $K_1$ での権利行使）
+  - Lesson 0014: シンセティック・マルチフォワードのライフサイクル（単一 `Trade` 複数 `OptionPayout` / `CalculationSchedule` / `packageReference` の各設計パターンにおける期日別一部行使 Partial Exercise、同一期日 Call/Put ペアの一方行使と対向レッグの権利消滅 Expiry、残高・決済管理の比較）
 - **Phase 5: 担保管理・法的契約（LegalAgreement & Collateral）**
-  - Lesson 0014: ISDA Master Agreement / CSA（`LegalAgreement`）と適格担保（`EligibleCollateralCriteria`）・担保プロセス（`Collateral`）
+  - Lesson 0015: ISDA Master Agreement / CSA（`LegalAgreement`）と適格担保（`EligibleCollateralCriteria`）・担保プロセス（`Collateral`）
 
 ## 4. インタラクティブ教材の設計規約
 - `./assets/style.css` と `./assets/cdm-learning.js` を全レッスン・リファレンスで共有する。
