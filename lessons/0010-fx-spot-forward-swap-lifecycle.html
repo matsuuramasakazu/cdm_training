@@ -465,7 +465,7 @@
       <div class="callout callout-warning">
         <div class="callout-title">⚠️ 一次ソース検証：現行 <code>Qualify_Roll</code>（<code>event-qualification-func.rosetta:L673-L695</code>）の制約</div>
         <p style="margin-bottom: 0.5rem;">
-          一次ソースの <code>Qualify_Roll</code> を確認すると、この関数は <strong>Repo（レポ取引）ロールを前提</strong> に書かれており、以下の条件を必須としています：
+          一次ソースの <code>Qualify_Roll</code>（<code>event-qualification-func.rosetta</code>）を確認すると、この関数は <strong>Repo（レポ取引）ロールを前提</strong> に書かれており、以下の条件を必須としています：
         </p>
         <ul style="margin-bottom: 0;">
           <li><code>beforeEconomicterms -> collateral exists</code> かつ <code>openEconomicTerms -> collateral exists</code>（<code>L688-L689</code>）</li>
@@ -504,7 +504,7 @@
             <span class="kw">and</span> businessEvent -> after -> state -> closedState <span class="kw">is absent</span></code></pre>
 
       <p>
-        <code>Create_TermsChange</code>（<code>event-common-func.rosetta:L1021-L1050</code>）は、指定された <code>product</code>・<code>ancillaryParty</code>・<code>adjustment</code> を上書きし、<code>tradeLot</code> や <code>counterparty</code>・<code>tradeIdentifier</code> は維持します。<code>TermsChange</code> と <code>QuantityChange</code> を同一 <code>PrimitiveInstruction</code> に併記した場合、<code>Create_TradeState</code> の実行順序（<code>L2168-L2176</code>）により <code>quantityChange</code> → <code>termsChange</code> の順で適用され、<code>intent</code> が未設定または <code>ContractTermsAmendment</code> であれば、無担保 FX Forward でも <strong><code>Qualify_Renegotiation</code> が <code>True</code></strong> になります（なお、再交渉手数料を伴う <code>transfer</code> を併記すると、現行 <code>L588</code> の <code>only exists</code> 条件により <code>Qualify_Renegotiation</code> は <code>False</code> になる点にも注意してください。コメント <code>L573</code> と実装 <code>L588</code> に差分があります）。
+        <code>Create_TermsChange</code>（<code>event-common-func.rosetta:L1021-L1050</code>）は、指定された <code>product</code>・<code>ancillaryParty</code>・<code>adjustment</code> を上書きし、<code>tradeLot</code> や <code>counterparty</code>・<code>tradeIdentifier</code> は維持します。<code>TermsChange</code> と <code>QuantityChange</code> を同一 <code>PrimitiveInstruction</code> に併記した場合、<code>Create_TradeState</code> の実行順序（<code>event-common-func.rosetta:L2168-L2176</code>）により <code>quantityChange</code> → <code>termsChange</code> の順で適用され、<code>intent</code> が未設定または <code>ContractTermsAmendment</code> であれば、無担保 FX Forward でも <strong><code>Qualify_Renegotiation</code> が <code>True</code></strong> になります（なお、再交渉手数料を伴う <code>transfer</code> を併記すると、<code>Qualify_Renegotiation</code> の判定式 <code>only exists</code> 条件［<code>event-qualification-func.rosetta:L588</code>］により <code>Qualify_Renegotiation</code> は <code>False</code> になる点にも注意してください。コメント <code>event-qualification-func.rosetta:L573</code> と実装 <code>L588</code> に差分があります）。
       </p>
       <p>
         なお、期日を前倒しして早期終了する <strong><code>Create_CancellationPrimitiveInstruction</code></strong>（<code>event-common-func.rosetta:L1617-L1654</code>）および <strong><code>Qualify_Cancellation</code></strong>（<code>event-qualification-func.rosetta:L76-L97</code>）は、<code>Roll</code> と同じく <code>Split</code> 2枝（旧取引閉鎖＋短縮後 <code>terminationDate</code> の新取引）で構成され、<code>open -> terminationDate &lt; closed -> terminationDate</code> を判定します。
@@ -624,10 +624,10 @@
         <div class="callout-title">⚠️ 一次ソース確認：Shaping にまつわる3つの実コード上の注意点</div>
         <ul style="margin-bottom: 0;">
           <li>
-            <strong>注意点①（コメントと実コードの差分）</strong>：<code>Qualify_Shaping</code> のコメント（<code>L717</code>）には「<code>SplitPrimitive</code> 型に分割前後の数量合計が一致する制約がある」と記載されていますが、現行の <code>SplitInstruction</code>（<code>event-common-type.rosetta:L188-L190</code>）には合計一致を検査する <code>condition</code> は定義されていません。合計整合（<i>40M + 40M + 20M = 100M</i>）の検証はアプリ側で担保する必要があります。
+            <strong>注意点①（コメントと実コードの差分）</strong>：<code>Qualify_Shaping</code> のコメント（<code>event-qualification-func.rosetta:L717</code>）には「<code>SplitPrimitive</code> 型に分割前後の数量合計が一致する制約がある」と記載されていますが、現行の <code>SplitInstruction</code>（<code>event-common-type.rosetta:L188-L190</code>）には合計一致を検査する <code>condition</code> は定義されていません。合計整合（<i>40M + 40M + 20M = 100M</i>）の検証はアプリ側で担保する必要があります。
           </li>
           <li>
-            <strong>注意点②（<code>lotIdentifier</code> の必須性）</strong>：<code>Create_ShapingInstruction</code>（<code>L1705-L1706</code>）は入力 <code>tradeLots</code> の <code>lotIdentifier</code> から <code>packageReference -> componentId</code> を抽出します（<code>IdentifiedList -> componentId</code> は <code>2..*</code> 必須）。入力の <code>tradeLots</code> に <code>lotIdentifier</code> を入れ忘れると <code>packageReference</code> が正しく構成されません（参考：<code>pair-off-output.json:L1406-L1430</code> に正規の <code>packageReference</code> シリアライズ例があります）。
+            <strong>注意点②（<code>lotIdentifier</code> の必須性）</strong>：<code>Create_ShapingInstruction</code>（<code>event-common-func.rosetta:L1705-L1706</code>）は入力 <code>tradeLots</code> の <code>lotIdentifier</code> から <code>packageReference -> componentId</code> を抽出します（<code>IdentifiedList -> componentId</code> は <code>2..*</code> 必須）。入力の <code>tradeLots</code> に <code>lotIdentifier</code> を入れ忘れると <code>packageReference</code> が正しく構成されません（参考：<code>pair-off-output.json:L1406-L1430</code> に正規の <code>packageReference</code> シリアライズ例があります）。
           </li>
           <li>
             <strong>注意点③（<code>split -> breakdown</code> 内での <code>execution</code> 使用）</strong>：Lesson 0009 で学んだ <code>Instruction -> condition NewTrade</code> は外側の <code>Instruction -> primitiveInstruction -> execution</code> を検査します。<code>Create_ShapingInstruction</code> では <code>split -> breakdown</code> の内側に <code>execution</code> を置き、<code>Create_Split</code> が各枝ごとに <code>Create_TradeState</code> を直接呼び出すため、<code>NewTrade</code> 制約と衝突せずに新しい <code>executionDetails</code> 付き取引を生成できます。
@@ -659,7 +659,7 @@
             <td><code>transfer</code><br />(<code>ScheduledTransfer</code> × 2)</td>
             <td>1 &rarr; 1<br />（履歴追記）</td>
             <td><code>priceQuantity</code> 不変<br /><code>transferHistory</code> に2通貨（<code>Principal</code>）追記</td>
-            <td><code>Qualify_CashTransfer</code>（<code>L99</code>）は1命令1件前提。2通貨同梱時は件数式不一致に注意。<code>intent: PrincipalExchange</code>。</td>
+            <td><code>Qualify_CashTransfer</code>（<code>event-qualification-func.rosetta:L99</code>）は1命令1件前提。2通貨同梱時は件数式不一致に注意。<code>intent: PrincipalExchange</code>。</td>
           </tr>
           <tr>
             <td><strong>FX Swap Near 決済</strong><br />（Far 残存）</td>
@@ -673,28 +673,28 @@
             <td><code>split</code>（2枝）：<br />① <code>quantityChange(0)</code><br />② <code>quantityChange</code> + <code>termsChange</code></td>
             <td>1 &rarr; 2<br />（閉鎖1・有効1）</td>
             <td>枝1：残高 0.0（<code>Closed</code>）<br />枝2：新レート＋新 <code>derivedQuantity</code></td>
-            <td><code>SettlementPayout -> settlementTerms -> settlementDate</code> を更新。現行 <code>Qualify_Roll</code>（<code>L673</code>）は担保必須のため無担保 FX は偽。</td>
+            <td><code>SettlementPayout -> settlementTerms -> settlementDate</code> を更新。現行 <code>Qualify_Roll</code>（<code>event-qualification-func.rosetta:L673</code>）は担保必須のため無担保 FX は偽。</td>
           </tr>
           <tr>
             <td><strong>契約条件変更</strong><br />（Renegotiation）</td>
             <td><code>termsChange</code><br />（＋任意で <code>quantityChange</code>）</td>
             <td>1 &rarr; 1<br />（元 ID 維持）</td>
             <td>同一取引のまま <code>product</code>（期日等）とレート・<code>derivedQuantity</code> を更新</td>
-            <td><code>Qualify_Renegotiation</code>（<code>L573</code>）は <code>intent</code> 未設定または <code>ContractTermsAmendment</code> で無担保 FX でも真。</td>
+            <td><code>Qualify_Renegotiation</code>（<code>event-qualification-func.rosetta:L573</code>）は <code>intent</code> 未設定または <code>ContractTermsAmendment</code> で無担保 FX でも真。</td>
           </tr>
           <tr>
             <td><strong>分割受渡</strong><br />（Shaping）</td>
             <td><code>split</code>（1＋N 枝）：<br />① <code>quantityChange(0)</code><br />② <code>execution(pkg)</code> + <code>quantityChange</code></td>
             <td>1 &rarr; 1＋N<br />（閉鎖1・有効 N）</td>
             <td>枝1：残高 0.0（<code>Closed</code>）<br />枝2..N：同一レートで <code>quantity</code> と <code>derivedQuantity</code> を按分</td>
-            <td><code>Qualify_Shaping</code>（<code>L717</code>）：相手方不変・全有効取引が同一 <code>packageReference</code> を共有。合計一致はアプリ側検証。</td>
+            <td><code>Qualify_Shaping</code>（<code>event-qualification-func.rosetta:L717</code>）：相手方不変・全有効取引が同一 <code>packageReference</code> を共有。合計一致はアプリ側検証。</td>
           </tr>
           <tr>
             <td><strong>決済ネッティング紐づけ</strong><br />（Pair-Off）</td>
             <td>複数 <code>Instruction</code> に共通 <code>packageReference</code> を付与（元取引は閉じない）</td>
             <td>N &rarr; N<br />（N &ge; 2）</td>
             <td>各取引の <code>executionDetails -> packageReference</code> に共通 <code>pairReference</code> を付与</td>
-            <td><code>Create_PairOffInstruction</code>（<code>L1656</code>）。反対方向の複数 FX Forward をネッティング決済用に束ねる際に利用。</td>
+            <td><code>Create_PairOffInstruction</code>（<code>event-common-func.rosetta:L1656</code>）。反対方向の複数 FX Forward をネッティング決済用に束ねる際に利用。</td>
           </tr>
         </tbody>
       </table>

@@ -540,6 +540,7 @@
             <th style="width: 22%;">実務イベント</th>
             <th style="width: 28%;"><code>QuantityChangeInstruction</code> の設定</th>
             <th style="width: 26%;"><code>Create_QuantityChange</code> の内部動作</th>
+            <th style="width: 26%;"><code>Create_QuantityChange</code> の内部動作（<code>event-common-func.rosetta</code>）</th>
             <th style="width: 24%;"><code>after</code> の <code>TradeLot</code> / <code>state</code></th>
           </tr>
         </thead>
@@ -681,6 +682,7 @@
             <th style="width: 14%;">必須 <code>intent</code></th>
             <th style="width: 37%;"><code>split -> breakdown</code> の構成</th>
             <th style="width: 30%;"><code>after</code> 結果と Qualification 条件</th>
+            <th style="width: 30%;"><code>after</code> 結果と Qualification 条件（<code>event-qualification-func.rosetta</code>）</th>
           </tr>
         </thead>
         <tbody>
@@ -817,6 +819,8 @@
         <p style="margin-bottom: 0;">
           <code>EventIntentEnum</code>（<code>event-common-enum.rosetta:L36, L38</code>）には <code>Increase</code> と <code>Decrease</code> が定義されており、<code>Qualify_Increase</code>（<code>L241</code>）や <code>Qualify_PartialTermination</code>（<code>L516</code>）の docstring にも「the intent is Increase when specified」と書かれています。<br />
           しかし、<strong>現行の Rune DSL 実装コード（<code>L255</code>, <code>L530</code>, <code>L856</code>）はいずれも <code>businessEvent -> intent is absent</code> を必須条件としています</strong>。そのため、善意で <code>intent: "Increase"</code> や <code>intent: "Decrease"</code> を設定すると、<code>Qualify_Increase</code>・<code>Qualify_PartialTermination</code>・<code>Qualify_Termination</code> はすべて <code>False</code> を返し、<code>eventQualifier</code> が空（未分類）になってしまいます。一方で <code>Novation</code>・<code>Clearing</code>・<code>Allocation</code>・<code>OptionExercise</code> は <code>intent</code> の明示指定が必須です。この非対称性は、CDM イベントの設計・テスト時に必ず一次ソースのコード側で確認してください。
+          <code>EventIntentEnum</code>（<code>event-common-enum.rosetta:L36, L38</code>）には <code>Increase</code> と <code>Decrease</code> が定義されており、<code>Qualify_Increase</code>（<code>event-qualification-func.rosetta:L241</code>）や <code>Qualify_PartialTermination</code>（<code>event-qualification-func.rosetta:L516</code>）の docstring にも「the intent is Increase when specified」と書かれています。<br />
+          しかし、<strong>現行の Rune DSL 実装コード（<code>event-qualification-func.rosetta:L255, L530, L856</code>）はいずれも <code>businessEvent -> intent is absent</code> を必須条件としています</strong>。そのため、善意で <code>intent: "Increase"</code> や <code>intent: "Decrease"</code> を設定すると、<code>Qualify_Increase</code>・<code>Qualify_PartialTermination</code>・<code>Qualify_Termination</code> はすべて <code>False</code> を返し、<code>eventQualifier</code> が空（未分類）になってしまいます。一方で <code>Novation</code>・<code>Clearing</code>・<code>Allocation</code>・<code>OptionExercise</code> は <code>intent</code> の明示指定が必須です。この非対称性は、CDM イベントの設計・テスト時に必ず一次ソースのコード側で確認してください。
         </p>
       </div>
     </section>
@@ -1156,6 +1160,7 @@
         <!-- Q3: Correct = index 0 (All 4 options = 30 chars) -->
         <div class="quiz-question-card" data-correct-index="0"
           data-explanation="<code>Qualify_Increase</code>（<code>L255</code>）、<code>Qualify_PartialTermination</code>（<code>L530</code>）、<code>Qualify_Termination</code>（<code>L856</code>）の現行 Rune DSL 実装では、いずれも <code>businessEvent -> intent is absent</code> が条件になっています。<code>EventIntentEnum -> Increase</code> や <code>Decrease</code> を設定すると判定は <code>False</code> になります。">
+          data-explanation="<code>Qualify_Increase</code>（<code>event-qualification-func.rosetta:L255</code>）、<code>Qualify_PartialTermination</code>（<code>event-qualification-func.rosetta:L530</code>）、<code>Qualify_Termination</code>（<code>event-qualification-func.rosetta:L856</code>）の現行 Rune DSL 実装では、いずれも <code>businessEvent -> intent is absent</code> が条件になっています。<code>EventIntentEnum -> Increase</code> や <code>Decrease</code> を設定すると判定は <code>False</code> になります。">
           <div class="quiz-q-title">
             Q3. 現行の一次ソース（<code>event-qualification-func.rosetta</code>）において、<code>Qualify_Increase</code>・<code>Qualify_PartialTermination</code>・<code>Qualify_Termination</code> における <code>BusinessEvent -> intent</code> の扱いはどれか？
           </div>
