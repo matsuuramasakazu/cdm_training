@@ -322,6 +322,18 @@
           <td><span class="cite-badge">observable-asset-type.rosetta:L306-L325, L417-L420, L448-L450</span><br /><span class="cite-badge">event-common-type.rosetta:L232-L233</span></td>
         </tr>
         <tr>
+          <td><strong>オプション権利行使（現物行使・方向反転・差金行使）</strong><br />Option Exercise (Physical Replacement Trade, Put Direction Flip &amp; Cash Exercise)</td>
+          <td><code>ExerciseInstruction</code><br /><code>Create_Exercise</code> / <code>Update_ProductDirection</code><br /><code>Qualify_Exercise</code><br /><code>EventIntentEnum -> OptionExercise</code></td>
+          <td>オプションの権利を行使するライフサイクルイベント。<code>Qualify_Exercise</code> は <code>intent = OptionExercise</code> を必須とし、① 1命令の <code>quantityChange</code> + <code>transfer</code>（NDO 等の差金行使：Replacement Trade なし、<code>ContingentTransfer [transferType: Exercise]</code> を売手 &rarr; 買手へ 1 本記録）、② 2命令の <code>quantityChange</code> + <code>execution</code>（現物行使の明示構築）、③ 1命令の <code>exercise</code>（<code>Create_Exercise</code> 経由）の 3 パターンを認定し、一部行使も許容する。FX バニラ Put オプションの現物行使では、生成される Replacement <code>SettlementPayout</code> の <code>payerReceiver</code> を <code>Party2 &rarr; Party1</code> から <code>Party1 &rarr; Party2</code> へ反転する必要がある（現行 <code>Update_ProductDirection</code> は <code>OptionPayout</code> 側を書き換える実装ギャップがあり、<code>Create_Exercise</code> の数量丸ごとコピーと併せて FX 実務では 2 命令構成が推奨される）。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L129-L142, L262-L269</span><br /><span class="cite-badge">event-common-func.rosetta:L498-L577, L2136-L2140</span><br /><span class="cite-badge">event-qualification-func.rosetta:L198-L213</span><br /><span class="cite-badge">event-common-enum.rosetta:L44</span></td>
+        </tr>
+        <tr>
+          <td><strong>権利消滅（失効）と閉鎖状態</strong><br />Option Expiry (Unexercised) &amp; Closed State</td>
+          <td><code>ClosedState</code><br /><code>ClosedStateEnum</code>（<code>Exercised</code> / <code>Expired</code> / <code>Terminated</code>）<br /><code>PositionStatusEnum -> Closed</code></td>
+          <td>オプションが OTM または未行使のまま満期時刻を過ぎて消滅する事象（Replacement Trade や行使 <code>Transfer</code> は発生せず、<code>quantityChange(Replace, 0)</code> で残高 0 閉鎖）。<code>State -> condition ClosedStateExists</code> により <code>positionState = Closed</code> 時は <code>closedState</code> が必須であり、列挙型には <code>Exercised</code>・<code>Expired</code> が定義されている。ただし現行 <code>Create_TradeState</code> は一律 <code>ClosedStateEnum -> Terminated</code>・<code>activityDate: empty</code> を設定し、<code>Qualify_Expiry</code> や <code>EventIntentEnum -> OptionExpiry</code> も未定義のため、実務では後処理で <code>Expired</code> / <code>Exercised</code> と <code>activityDate</code> を明示設定する。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L235-L241, L780-L785</span><br /><span class="cite-badge">event-common-enum.rosetta:L175-L182</span><br /><span class="cite-badge">event-common-func.rosetta:L2244-L2250</span><br /><span class="cite-badge">event-position-enum.rosetta:L4-L9</span></td>
+        </tr>
+        <tr>
           <td><strong>法的契約・担保規定</strong><br />Legal Agreement &amp; Collateral</td>
           <td><code>LegalAgreement</code><br /><code>Collateral</code><br /><code>EligibleCollateralCriteria</code></td>
           <td>ISDA Master Agreement や CSA（Credit Support Annex）等の契約文書、および適格担保条件・担保管理条件を表すモデル群。</td>

@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lesson 0012: 為替オプション① Vanilla / NDO のライフサイクル（ExerciseInstruction・Create_Exercise / Qualify_Exercise・現物行使と方向反転・NDO差金行使・Expiry）</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="./index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="./index.html">カリキュラム一覧</a>
+        <a href="./0011-ndf-nds-lifecycle.html">&larr; 前のレッスン (Lesson 0011)</a>
+        <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Phase 4 · Lesson 0012 · FX Vanilla Option &amp; NDO Lifecycle Events</div>
+      <h1>為替オプション① Vanilla / NDO のライフサイクル（<code>ExerciseInstruction</code>・<code>Create_Exercise</code> /
+        <code>Qualify_Exercise</code>・現物行使の方向反転・NDO 差金行使・権利消滅 Expiry）
+      </h1>
+      <p class="lesson-subtitle">
+        Lesson 0006 で学んだ為替オプション契約構造（<code>OptionPayout</code>、<code>BuyerSeller</code> vs <code>PayerReceiver</code>、<code>ExerciseTerms</code>、<code>OptionStrike</code>）を土台に、プレミアム受渡から <strong>現物決済バニラオプションの権利行使（Replacement Trade 生成と Put 行使時の方向反転 <code>Update_ProductDirection</code>）</strong>、<strong>アメリカン・オプションの一部行使（Partial Exercise）</strong>、<strong>NDO の差金決済行使（<code>QuantityChange</code> + <code>ContingentTransfer</code>）</strong>、および <strong>権利消滅（Expiry）</strong> を一次ソース（<code>event-common-type.rosetta</code>、<code>event-common-func.rosetta</code>、<code>event-qualification-func.rosetta</code>、<code>event-common-enum.rosetta</code>、検証済み演習 JSON）から確認します。
+      </p>
+    </header>
+
+    <div class="callout callout-mission">
+      <div class="callout-title">🎯 このレッスンの到達ゴール（Missionへの接続）</div>
+      <p style="margin-bottom: 0;">
+        ① <code>Qualify_Exercise</code> が認定する 3 つの行使命令パターン（1命令 <code>exercise</code>・2命令 <code>quantityChange</code> + <code>execution</code>・1命令 <code>quantityChange</code> + <code>transfer</code>）と <code>EventIntentEnum -&gt; OptionExercise</code> の役割を区別でき、② 現物決済バニラ（<code>fx-ex09</code> / <code>fx-ex10</code>）の権利行使（全額・一部）で原取引の数量減額／閉鎖と Replacement FX Forward（Put 行使時の <code>payerReceiver</code> 反転を含む）を正規に設計でき、③ NDO（<code>fx-ex11</code>）の Fixing 観測・差金算出・<code>ContingentTransfer (transferType: Exercise)</code> による差金行使と、OTM 時の権利消滅（Expiry / <code>ClosedStateEnum -&gt; Expired</code>）および現行 <code>.rosetta</code> 実装上の制約を踏まえてデータレビューできるようになります。
+      </p>
+    </div>
+
+    <!-- Section 1: Lifecycle Overview & Interactive Explorer -->
+    <section>
+      <h2>1. 為替オプション（Vanilla / NDO）のライフサイクル全体像とプレミアム受渡</h2>
+      <p>
+        <strong>金融実務の時系列</strong>：為替オプションは、約定日（Trade Date）に契約が成立した後、まず <strong>プレミアム決済日（通常 T+2）</strong> に買手から売手へオプション・プレミアムが支払われます。その後、満期日（European）または行使期間内（American）において、市場レートとストライクレート（<i>K</i>）の関係に応じて以下の 3 経路のいずれかへ分岐します。
+      </p>
+      <ul>
+        <li>
+          <strong>経路① 現物決済の権利行使（Physical Exercise：Vanilla FX Option）</strong>：イン・ザ・マネー（ITM）の権利が行使されると、原オプション契約の想定元本が減額（全額行使なら 0 に閉鎖）され、同時に <strong>新規の FX Spot / Forward 取引（Replacement Trade）</strong> が生成されます。実際の 2 通貨交換は受渡日（<code>settlementDate</code>）にその新取引上で 2 本の <code>ScheduledTransfer</code> として実行されます（Lesson 0010 のフローへ接続）。
+        </li>
+        <li>
+          <strong>経路② 差金決済の権利行使（Cash Exercise：NDO）</strong>：フィキシング日（<code>FxFixingDate</code>）の観測スポットレート（<i>S</i><sub>fix</sub>）が ITM であれば、<strong>Replacement Trade は生成せず</strong>、原オプション契約の数量を 0 にすると同時に <strong>決済通貨単一の <code>ContingentTransfer</code>（<code>transferType: Exercise</code>）</strong> を <code>transferHistory</code> に記録します。
+        </li>
+        <li>
+          <strong>経路③ 権利消滅・権利放棄（Expiry / Unexercised）</strong>：アウト・オブ・ザ・マネー（OTM）または未行使のまま満期時刻（<code>expirationTime</code>）を過ぎると、Replacement Trade も行使決済も発生せず、オプション契約は残高 0・<code>ClosedStateEnum -&gt; Expired</code> として終了します。
+        </li>
+      </ul>
+
+      <div class="callout">
+        <div class="callout-title">約定時のプレミアム受渡：<code>UnscheduledTransfer</code>（<code>transferType: Premium</code>）</div>
+        <p style="margin-bottom: 0;">
+          一次ソースの FpML 変換関数 <code>MapFxOptionPremiumListToTransferStateList</code>（<code>ingest-fpml-confirmation-payment-func.rosetta:L412-L421</code>）および検証済み JSON（<code>fx-ex09-euro-opt.json:L184-L221</code>、<code>fx-ex10-amer-opt.json:L192-L229</code>、<code>fx-ex11-non-deliverable-option.json:L229-L266</code>）では、オプション・プレミアムは <code>TradeState -&gt; transferHistory</code> 内に <strong><code>UnscheduledTransfer</code>（<code>transferType: UnscheduledTransferEnum -&gt; Premium</code></strong>、<code>product-common-settlement-enum.rosetta:L29</code>）として記録されます。<code>fx-ex09</code> では <code>36,900 USD</code>（<code>2001-12-06</code>）、<code>fx-ex11</code> では <code>372,750 USD</code>（<code>2001-01-17</code>）がいずれも買手（<code>party1</code>）から売手（<code>party2</code>）への <code>PartyReferencePayerReceiver</code> で表現されています。
+        </p>
+      </div>
+
+      <h3>1-1. トップダウン型階層＆一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の各階層をクリックして、権利行使および権利消滅に関わる <code>.rosetta</code> 一次ソースの定義・関数・認定条件を確認してください。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="exercise-inst">
+            <span class="node-level">Layer 1 · Exercise Instruction</span>
+            <span class="node-name">ExerciseInstruction</span>
+            <span class="node-ja">行使数量・対象 Payout・代替取引ID</span>
+          </button>
+          <div class="tree-arrow">↓ <code>Create_BusinessEvent</code> 分岐</div>
+
+          <button class="tree-node-btn" data-node="create-exercise">
+            <span class="node-level">Layer 2 · State Transition Function</span>
+            <span class="node-name">Create_Exercise</span>
+            <span class="node-ja">原取引の減額＋Replacement Trade 生成</span>
+          </button>
+          <div class="tree-arrow">↓ Put 行使時の方向反転 &amp; 原資産ラップ</div>
+
+          <button class="tree-node-btn" data-node="direction-flip">
+            <span class="node-level">Layer 3 · Underlier &amp; Direction Flip</span>
+            <span class="node-name">Create_NonTransferableProduct / Update_ProductDirection</span>
+            <span class="node-ja">SettlementPayout 生成と Put 方向反転</span>
+          </button>
+          <div class="tree-arrow">↓ イベント認定（3パターン対応）</div>
+
+          <button class="tree-node-btn" data-node="qualify-exercise">
+            <span class="node-level">Layer 4 · Event Qualification</span>
+            <span class="node-name">Qualify_Exercise / EventIntentEnum</span>
+            <span class="node-ja">OptionExercise 意図と 3 分岐条件</span>
+          </button>
+          <div class="tree-arrow">↓ 決済履歴 &amp; 閉鎖状態（Exercise / Expiry）</div>
+
+          <button class="tree-node-btn" data-node="transfer-closed">
+            <span class="node-level">Layer 5 · Transfer &amp; ClosedState</span>
+            <span class="node-name">ContingentTransfer / ClosedStateEnum</span>
+            <span class="node-ja">差金行使 Transfer と Exercised / Expired</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">FX オプション実務の要点</button>
+          </div>
+
+          <!-- Node 1 -->
+          <div class="node-detail-card" data-node-content="exercise-inst" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L129-L142)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">ExerciseInstruction</span>:
+    exerciseQuantity <span class="ty">PrimitiveInstruction</span> (1..1)
+    exerciseOption <span class="ty">Payout</span> (0..1)
+        <span class="mt">[metadata reference]</span>
+    exerciseDate <span class="ty">AdjustableOrAdjustedDate</span> (0..1)
+    exerciseTime <span class="ty">BusinessCenterTime</span> (0..1)
+    replacementTradeIdentifier <span class="ty">TradeIdentifier</span> (0..*)
+
+    <span class="cd">condition</span> IsOptionPayout:
+        <span class="kw">if</span> exerciseOption exists
+        <span class="kw">then</span> exerciseOption <span class="kw">switch</span>
+            <span class="ty">OptionPayout</span> <span class="kw">then</span> item exists,
+            <span class="kw">default</span> False</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>ExerciseInstruction</code> は権利行使の選択内容を伝達するプリミティブ命令です。
+              </p>
+              <ul>
+                <li><strong><code>exerciseQuantity</code>（<code>PrimitiveInstruction (1..1)</code>）</strong>：原オプション取引の残高を減額・ゼロ化する <code>quantityChange</code>（および任意の <code>transfer</code>）を内包します。</li>
+                <li><strong><code>exerciseOption</code>（<code>Payout (0..1) [metadata reference]</code>）</strong>：複数の <code>OptionPayout</code> を持つ商品で対象を特定する参照。<code>condition IsOptionPayout</code> により <code>OptionPayout</code> 以外の指定は禁止されます（単一 <code>OptionPayout</code> の Vanilla / NDO では省略可）。</li>
+                <li><strong><code>exerciseDate</code> / <code>exerciseTime</code></strong>：ヨーロピアン（行使日が 1 日のみ）では省略可能、アメリカン／バミューダでは行使日時の明示に用います。</li>
+                <li><strong><code>replacementTradeIdentifier</code>（<code>0..*</code>）</strong>：現物決済行使で生成される Replacement Trade に割り当てる新しい <code>TradeIdentifier</code> です。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 2 -->
+          <div class="node-detail-card" data-node-content="create-exercise" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-func.rosetta (L498-L553, L2136-L2140)</span>
+              </div>
+              <pre><code><span class="cm">// Create_BusinessEvent (L2136-L2140):</span>
+<span class="kw">else if</span> item -&gt; primitiveInstruction -&gt; exercise exists
+<span class="kw">then</span> Create_Exercise(item -&gt; primitiveInstruction -&gt; exercise, item -&gt; before)
+
+<span class="kw">func</span> Create_Exercise:
+    <span class="kw">inputs</span>:
+        exerciseInstruction <span class="ty">ExerciseInstruction</span> (1..1)
+        originalTrade <span class="ty">TradeState</span> (1..1)
+    <span class="kw">output</span>:
+        exercise <span class="ty">TradeState</span> (1..*)
+
+    <span class="kw">alias</span> optionPayout:
+        <span class="kw">if</span> exerciseInstruction -&gt; exerciseOption exists
+        <span class="kw">then</span> exerciseInstruction -&gt; exerciseOption <span class="kw">as</span> <span class="ty">OptionPayout</span>
+        <span class="kw">else</span> originalTrade -&gt; trade -&gt; product -&gt; economicTerms -&gt; payout
+            only-element <span class="kw">as</span> <span class="ty">OptionPayout</span>
+    <span class="kw">alias</span> underlier: optionPayout -&gt; underlier
+    <span class="kw">alias</span> resultProduct:
+        <span class="kw">if</span> underlier <span class="kw">as</span> <span class="ty">NonTransferableProduct</span> exists
+        <span class="kw">then</span> underlier <span class="kw">as</span> <span class="ty">NonTransferableProduct</span>
+        <span class="kw">else</span> Create_NonTransferableProduct(underlier, optionPayout -&gt; payerReceiver)
+    <span class="kw">alias</span> productWithDirection:
+        <span class="kw">if</span> optionPayout -&gt; optionType = Put
+        <span class="kw">then</span> Update_ProductDirection(resultProduct,
+                optionPayout -&gt; payerReceiver -&gt; payer,
+                optionPayout -&gt; payerReceiver -&gt; receiver)
+        <span class="kw">else</span> resultProduct
+    <span class="kw">alias</span> execution: Create_Execution(ExecutionInstruction { ... })
+
+    <span class="cd">condition</span> OptionPayoutExists: optionPayout exists
+    <span class="kw">add</span> exercise: Create_TradeState(exerciseInstruction -&gt; exerciseQuantity, originalTrade)
+    <span class="kw">add</span> exercise: execution</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>Create_BusinessEvent</code> は <code>split</code> と同様に <code>exercise</code> を <code>Create_TradeState</code> の外で特別分岐（<code>event-common-func.rosetta:L2136-L2140</code>）させ、1 つの <code>originalTrade</code> から <strong>2 つの <code>TradeState</code></strong>（減額・閉鎖された原オプション＋新規生成された Replacement Trade）を出力します。
+              </p>
+              <ul>
+                <li><strong><code>add exercise</code>（1件目・<code>event-common-func.rosetta:L548-L549</code>）</strong>：<code>exerciseQuantity</code> を <code>originalTrade</code> に適用（全額行使なら数量 0・<code>Closed</code>、一部行使なら残存数量で <code>Open</code> 継続）。</li>
+                <li><strong><code>add exercise</code>（2件目・<code>L551-L552</code>）</strong>：<code>Create_Execution</code> により <code>positionState: Executed</code> の Replacement Trade を生成して追加します。</li>
+                <li><strong>設計上の注意点</strong>：<code>Create_Exercise</code> は常に 2 件目の <code>execution</code> を追加する構造のため、Replacement Trade を作らない <strong>NDO の差金行使では使用しません</strong>（NDO は Section 3 の <code>quantityChange</code> + <code>transfer</code> を使用）。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 3 -->
+          <div class="node-detail-card" data-node-content="direction-flip" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-func.rosetta (L554-L577)</span>
+              </div>
+              <pre><code><span class="kw">func</span> Update_ProductDirection:
+    <span class="kw">inputs</span>:
+        before <span class="ty">NonTransferableProduct</span> (1..1)
+        originalPayer <span class="ty">CounterpartyRoleEnum</span> (1..1)
+        originalReceiver <span class="ty">CounterpartyRoleEnum</span> (1..1)
+    <span class="kw">output</span>:
+        after <span class="ty">NonTransferableProduct</span> (1..1)
+
+    <span class="kw">set</span> after: before
+    <span class="kw">set</span> after -&gt; economicTerms -&gt; payout -&gt; OptionPayout -&gt; payerReceiver -&gt; payer:
+        originalReceiver
+    <span class="kw">set</span> after -&gt; economicTerms -&gt; payout -&gt; OptionPayout -&gt; payerReceiver -&gt; receiver:
+        originalPayer
+
+<span class="kw">func</span> Create_NonTransferableProduct:
+    <span class="kw">inputs</span>:
+        underlier <span class="ty">Underlier</span> (1..1)
+        payerReceiver <span class="ty">PayerReceiver</span> (1..1)
+    <span class="kw">output</span>:
+        newProduct <span class="ty">NonTransferableProduct</span> (1..1)
+
+    <span class="kw">set</span> newProduct -&gt; economicTerms -&gt; payout -&gt; SettlementPayout -&gt; underlier: underlier
+    <span class="kw">set</span> newProduct -&gt; economicTerms -&gt; payout -&gt; SettlementPayout -&gt; payerReceiver:
+        payerReceiver</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                為替オプション（<code>fx-ex09</code> 等）の <code>underlier</code> は <code>NonTransferableProduct</code> ではなく <code>Observable (Cash AUD)</code> であるため、<code>Create_NonTransferableProduct</code> が呼ばれて <strong><code>SettlementPayout</code> を持つ <code>NonTransferableProduct</code></strong> へ変換されます。
+              </p>
+              <ul>
+                <li><strong>Put 行使時の方向反転の意図</strong>：原オプションでは常に <code>payer: Seller (Party2), receiver: Buyer (Party1)</code> ですが、Put 行使時は買手が原資産通貨（<code>AUD</code>）を売手へ引き渡すため、新 <code>SettlementPayout</code> の <code>payerReceiver</code> を <strong><code>payer: Party1, receiver: Party2</code> へ反転</strong> する必要があります。</li>
+                <li><strong>現行 <code>.rosetta</code> の既知ギャップ（<code>event-common-func.rosetta:L563-L566</code>）</strong>：<code>Update_ProductDirection</code> の実装は <code>payout -&gt; OptionPayout -&gt; payerReceiver</code> を書き換えており、<code>SettlementPayout</code> 側の書き換えになっていません（詳細は Section 5 で解説）。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 4 -->
+          <div class="node-detail-card" data-node-content="qualify-exercise" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-qualification-func.rosetta (L198-L213) &amp; event-common-enum.rosetta (L44)</span>
+              </div>
+              <pre><code><span class="kw">func</span> Qualify_Exercise:
+    [<span class="kw">qualification</span> BusinessEvent]
+    <span class="kw">inputs</span>:
+        businessEvent <span class="ty">BusinessEvent</span> (1..1)
+    <span class="kw">output</span>:
+        is_event boolean (1..1)
+    <span class="kw">set</span> is_event:
+        businessEvent -&gt; intent = <span class="ty">EventIntentEnum</span> -&gt; OptionExercise
+            <span class="kw">and</span> ((businessEvent -&gt; instruction count = 1
+                    <span class="kw">and</span> (businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; quantityChange exists
+                        <span class="kw">and</span> businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; transfer exists))
+                <span class="kw">or</span> (businessEvent -&gt; instruction count = 2
+                    <span class="kw">and</span> (businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; quantityChange exists
+                        <span class="kw">and</span> businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; execution exists))
+                <span class="kw">or</span> (businessEvent -&gt; instruction count = 1
+                    <span class="kw">and</span> businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; exercise exists))</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>Qualify_Exercise</code> は <code>businessEvent -&gt; intent = OptionExercise</code> を必須前提とし、以下の <strong>3 パターン</strong> を権利行使イベントとして認定します。
+              </p>
+              <ul>
+                <li><strong>分岐 1（NDO 差金行使・1命令）</strong>：<code>quantityChange</code> + <code>transfer</code>（検証済み JSON <code>exercise-cash-settled-func-input.json</code> が該当）。</li>
+                <li><strong>分岐 2（現物行使の明示構築・2命令）</strong>：命令① <code>quantityChange</code>（原オプション減額／閉鎖）＋命令② <code>execution</code>（Replacement FX Forward を明示指定）。</li>
+                <li><strong>分岐 3（<code>exercise</code> プリミティブ・1命令）</strong>：<code>primitiveInstruction -&gt; exercise</code>（<code>Create_Exercise</code> 経由）。</li>
+                <li><strong>一部行使も認定対象</strong>：<code>event-qualification-func.rosetta:L198</code> の古いコメントと異なり、実装（<code>L206-L213</code>）は残存数量 0 や <code>ClosedState</code> を要求しないため、一部行使でも <code>True</code> になります。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 5 -->
+          <div class="node-detail-card" data-node-content="transfer-closed" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L249-L270, L780-L785) &amp; event-common-enum.rosetta (L175-L182)</span>
+              </div>
+              <pre><code><span class="kw">choice</span> <span class="ty">Transfer</span>:
+    <span class="ty">ScheduledTransfer</span>
+    <span class="ty">UnscheduledTransfer</span>   <span class="cm">// transferType: Premium (約定時プレミアム)</span>
+    <span class="ty">ContingentTransfer</span>    <span class="cm">// transferType: Exercise (NDO差金行使)</span>
+
+<span class="kw">type</span> <span class="ty">ContingentTransfer</span> <span class="kw">extends</span> <span class="ty">TransferBase</span>:
+    transferType <span class="ty">ContingentTransferEnum</span> (0..1)  <span class="cm">// CorporateAction | CreditEvent | Exercise</span>
+    payoutReference <span class="ty">Payout</span> (0..1)
+    corporateActionTransferType <span class="ty">CorporateActionTypeEnum</span> (0..1)
+
+<span class="kw">type</span> <span class="ty">ClosedState</span>:
+    state <span class="ty">ClosedStateEnum</span> (1..1)
+    activityDate date (1..1)
+    effectiveDate date (0..1)
+    lastPaymentDate date (0..1)
+
+<span class="kw">enum</span> <span class="ty">ClosedStateEnum</span>:
+    Allocated | Cancelled | Exercised | Expired | Matured | Novated | Terminated</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                オプションのライフサイクルでは 3 種の <code>Transfer</code> と <code>ClosedStateEnum</code> を明確に使い分けます。
+              </p>
+              <ul>
+                <li><strong>プレミアム受渡</strong>：<code>UnscheduledTransfer</code>（<code>transferType: Premium</code>）。</li>
+                <li><strong>NDO 差金行使の決済</strong>：<code>ContingentTransfer</code>（<code>transferType: Exercise</code>、<code>product-common-settlement-enum.rosetta:L37</code>）。</li>
+                <li><strong>現物行使後の FX Forward 受渡</strong>：新取引側で 2 通貨の <code>ScheduledTransfer</code>（<code>transferType: Principal</code>）。</li>
+                <li><strong>契約閉鎖理由</strong>：全額行使は <code>ClosedStateEnum -&gt; Exercised</code>、未行使の満期消滅は <code>ClosedStateEnum -&gt; Expired</code> が定義されています（現行 <code>Create_TradeState</code>［<code>event-common-func.rosetta:L2247</code>］は一律 <code>Terminated</code> を出力するため実務適用時は後処理で補完します）。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Physical Exercise of Vanilla FX Option -->
+    <section>
+      <h2>2. 現物決済バニラオプション（Vanilla FX Option）の権利行使：Replacement Trade 生成と方向反転</h2>
+      <p>
+        Lesson 0006 で確認した検証済み取引 <strong><code>fx-ex09-euro-opt.json</code></strong>（ヨーロピアン AUD Put / USD Call：買手 <code>Party1</code>［Party A］、売手 <code>Party2</code>［ABN Amro］、想定元本 <code>75,000,000 AUD</code>、ストライク <i>K</i> = <code>0.4920 USD/AUD</code>、対価金額 <code>36,900,000 USD</code>、満期日 <code>2002-06-04</code>、受渡日 <code>2002-06-06</code>）が、満期日時点の市場レート <code>0.4700 USD/AUD</code>（&lt; 0.4920 のため ITM）で行使されるケースを例に、正規の CDM 表現を組み立てます。
+      </p>
+
+      <h3>2-1. 推奨設計：2 命令構成（<code>quantityChange</code> + <code>execution</code>）による現物行使の表現</h3>
+      <p>
+        <code>Qualify_Exercise</code>（<code>event-qualification-func.rosetta:L207-L213</code>）は、現物決済オプションの行使について <strong>「① 2 命令構成（<code>instruction[0]: quantityChange</code> + <code>instruction[1]: execution</code>）」</strong> と <strong>「② 1 命令構成（<code>primitiveInstruction -&gt; exercise</code>）」</strong> の両方を <code>OptionExercise</code> として認定します。
+      </p>
+      <p>
+        為替バニラオプション（<code>underlier: Observable(Cash)</code>）を現行 CDM 仕様上で過不足なく表現する推奨パターンは、<strong><code>intent: EventIntentEnum -&gt; OptionExercise</code> のもとで 2 命令構成を用いる方法</strong>です。この構成により、原オプションの残高ゼロ化（または一部減額）と同時に、以下の要件を満たす完全な Replacement FX Spot/Forward（<code>Qualify_ForeignExchange_Spot_Forward = True</code>）を直接生成できます。
+      </p>
+      <ol>
+        <li>
+          <strong>命令①（原オプションの減額・閉鎖）</strong>：<code>before</code> に元の <code>fx-ex09</code> の <code>TradeState</code> を参照させ、<code>quantityChange</code>（<code>direction: Replace</code>、<code>75,000,000 AUD &rarr; 0 AUD</code>）を適用して <code>positionState: Closed</code>（<code>closedState: { state: Exercised, activityDate: 2002-06-04 }</code>）とする。
+        </li>
+        <li>
+          <strong>命令②（Replacement FX Forward の生成）</strong>：<code>before</code> を空（<code>Instruction -&gt; condition NewTrade</code>：<code>event-common-type.rosetta:L41-L43</code>）とし、<code>execution</code>（必要に応じて <code>contractFormation</code> を併用）で <code>SettlementPayout</code> 商品を生成する。
+          <ul>
+            <li><code>SettlementPayout -&gt; underlier</code>：<code>Observable (Cash AUD)</code>（<code>@ref:scoped: "observable-1"</code>）。</li>
+            <li><code>SettlementPayout -&gt; payerReceiver</code>：Put 行使のため <strong><code>payer: Party1, receiver: Party2</code> へ反転</strong>。</li>
+            <li><code>SettlementPayout -&gt; settlementTerms -&gt; settlementDate -&gt; valueDate</code>：原オプションから引き継いだ <code>2002-06-06</code>（<code>cashSettlementTerms</code> は不在）。</li>
+            <li><code>tradeLot[0] -&gt; priceQuantity[0]</code>：原オプションでは <code>OptionPayout -&gt; strike -&gt; strikePrice</code> に分かれていたストライク <code>0.4920 USD per AUD</code>（<code>priceType: ExchangeRate</code>）を <code>price[0]</code> に統合し、<code>quantity: 75,000,000 AUD</code>・<code>derivedQuantity: 36,900,000 USD</code> との三角整合性（<code>0.4920 &times; 75,000,000 = 36,900,000</code>）を成立させる。</li>
+            <li><code>partyRoles</code>：<code>Trade -&gt; condition SettlementPayout</code>（<code>event-common-type.rosetta:L310-L314</code>）が要求する <code>PartyRoleEnum -&gt; Buyer</code> および <code>Seller</code> を付与する。</li>
+          </ul>
+        </li>
+      </ol>
+
+      <div class="code-header">
+        <span>推奨パターン：fx-ex09（AUD Put）全額現物行使の 2 命令構成 BusinessEvent イメージ（抜粋）</span>
+      </div>
+      <pre><code>{
+  "intent": "OptionExercise",                         <span class="cm">// Qualify_Exercise 必須条件 (event-qualification-func.rosetta:L207)</span>
+  "eventDate": "2002-06-04",                          <span class="cm">// 行使日（満期日）</span>
+  "effectiveDate": "2002-06-04",
+  "instruction": [
+    {                                                 <span class="cm">// 命令①：原オプションを全額行使で閉鎖</span>
+      "before": { "@ref": "9b2222b4" },               <span class="cm">// fx-ex09 の TradeState</span>
+      "primitiveInstruction": {
+        "quantityChange": {
+          "change": [ { "quantity": { "value": 0, "unit": { "currency": { "@data": "AUD" } } } } ],
+          "direction": "Replace"
+        }
+      }
+    },
+    {                                                 <span class="cm">// 命令②：Replacement FX Forward を新規生成</span>
+      "primitiveInstruction": {
+        "execution": {
+          "product": {
+            "economicTerms": {
+              "payout": [ {
+                "@type": "cdm.product.common.settlement.SettlementPayout",
+                "payerReceiver": {
+                  "payer": "Party1",                  <span class="cm">// ★ Put行使により Party2 -> Party1 から反転</span>
+                  "receiver": "Party2"
+                },
+                "priceQuantity": { "quantitySchedule": { "@ref:scoped": "quantity-1" } },
+                "settlementTerms": { "settlementDate": { "valueDate": "2002-06-06" } },
+                "underlier": { "@type": "cdm.observable.asset.Observable", "@ref:scoped": "observable-1" }
+              } ]
+            }
+          },
+          "priceQuantity": [ {
+            "price": [ {
+              "value": 0.4920,                        <span class="cm">// OptionStrike から price[0] へ統合</span>
+              "unit": { "currency": { "@data": "USD" } },
+              "perUnitOf": { "currency": { "@data": "AUD" } },
+              "priceType": "ExchangeRate",
+              "derivedQuantity": { "value": 36900000, "unit": { "currency": { "@data": "USD" } } }
+            } ],
+            "quantity": { "@key:scoped": "quantity-1", "value": 75000000, "unit": { "currency": { "@data": "AUD" } } },
+            "observable": { "@key:scoped": "observable-1", "@data": { "@type": "cdm.base.staticdata.asset.common.Cash", "identifier": [ { "identifier": { "@data": "AUD" }, "identifierType": "CurrencyCode" } ], "assetType": "Cash" } }
+          } ],
+          "counterparty": [ { "role": "Party1", "partyReference": { "@ref:external": "party1" } },
+                            { "role": "Party2", "partyReference": { "@ref:external": "party2" } } ],
+          "partyRoles": [ { "partyReference": { "@ref:external": "party1" }, "role": "Seller" },
+                          { "partyReference": { "@ref:external": "party2" }, "role": "Buyer" } ],
+          "tradeDate": "2002-06-04",
+          "tradeIdentifier": [ { "assignedIdentifier": [ { "identifier": { "@data": "IBFXO-0123456789-EX" } } ] } ]
+        },
+        "contractFormation": {}                       <span class="cm">// 必要に応じて Formed 状態へ直接遷移</span>
+      }
+    }
+  ]
+}</code></pre>
+
+      <h3>2-2. Call 行使 vs Put 行使における方向反転ルール（<code>OptionPayout</code> &rarr; <code>SettlementPayout</code>）</h3>
+      <p>
+        Lesson 0006 で整理した通り、CDM の <code>OptionPayout</code> では Call / Put を問わず常に <code>payer: Seller (Party2), receiver: Buyer (Party1)</code> が設定されます（<code>ingest-fpml-confirmation-product-fxoption-func.rosetta:L92-L96</code>）。これは「オプション権利の義務負担者（売手）から権利保有者（買手）へのペイアウト」を表すためです。一方、現物行使後に生まれる <code>SettlementPayout</code> の <code>payerReceiver</code> は <strong>基準通貨（<code>underlier</code> ＝ <code>quantity</code> の通貨、<code>fx-ex09</code> では <code>AUD</code>）の引き渡し方向</strong> を表すため、Call と Put で以下のように分岐します。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>オプション種別（基準通貨 <code>AUD</code> / 対価通貨 <code>USD</code>）</th>
+            <th>行使前 <code>OptionPayout</code><br />（<code>buyerSeller</code> / <code>payerReceiver</code>）</th>
+            <th>行使後 <code>SettlementPayout</code><br />（基準通貨 <code>AUD</code> の受渡方向）</th>
+            <th>受渡日（<code>2002-06-06</code>）の物理決済 <code>ScheduledTransfer</code>（2 本）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>AUD Call / USD Put</strong><br />（<code>optionType: Call</code>）</td>
+            <td><code>buyer: Party1, seller: Party2</code><br /><code>payer: Party2, receiver: Party1</code></td>
+            <td><strong>維持（反転なし）</strong><br /><code>payer: Party2</code> &rarr; <code>receiver: Party1</code></td>
+            <td>① <code>party2 &rarr; party1</code>：<code>75,000,000 AUD</code><br />② <code>party1 &rarr; party2</code>：<code>36,900,000 USD</code></td>
+          </tr>
+          <tr>
+            <td><strong>AUD Put / USD Call</strong><br />（<code>optionType: Put</code>、<code>fx-ex09</code>）</td>
+            <td><code>buyer: Party1, seller: Party2</code><br /><code>payer: Party2, receiver: Party1</code></td>
+            <td><strong>反転（<code>Update_ProductDirection</code> の意図）</strong><br /><code>payer: Party1</code> &rarr; <code>receiver: Party2</code></td>
+            <td>① <code>party1 &rarr; party2</code>：<code>75,000,000 AUD</code><br />② <code>party2 &rarr; party1</code>：<code>36,900,000 USD</code></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>2-3. 一部行使（Partial Exercise）と <code>ExerciseTerms</code> 制約（<code>fx-ex10</code> アメリカン・オプション）</h3>
+      <p>
+        検証済みアメリカン・オプション <strong><code>fx-ex10-amer-opt.json</code></strong>（行使期間 <code>2001-12-04</code> 〜 <code>2002-06-04</code>、<code>75,000,000 AUD</code> Put @ <code>0.4920 USD/AUD</code>）において、買手が期間途中の <code>2002-03-15</code> に <strong><code>25,000,000 AUD</code>（対価 <code>12,300,000 USD</code>）のみ一部行使</strong> するケースを考えます。
+      </p>
+      <ul>
+        <li>
+          <strong>契約条件上の排他制約（<code>product-template-type.rosetta:L744-L758</code>）</strong>：アメリカン・オプションで複数回に分けて一部行使を認める場合は <code>ExerciseTerms -&gt; multipleExercise</code>（最小／最大行使額・単位倍数）を使用し、<code>partialExercise</code> は <code>condition AmericanExercise</code>（<code>L748</code>）により禁止されます。逆にヨーロピアン・オプションでは満期日 1 日限りの一部行使を表す <code>partialExercise</code> を使用し、<code>multipleExercise</code> は <code>condition EuropeanExercise</code>（<code>L755</code>）により禁止されます。
+        </li>
+        <li>
+          <strong>一部行使イベントにおける <code>after</code> の 2 取引</strong>：
+          <ul>
+            <li><strong><code>after[0]</code>（原オプション <code>fx-ex10</code> の継続）</strong>：<code>quantityChange</code>（<code>direction: Replace</code> で残存 <code>50,000,000 AUD</code>、または <code>direction: Decrease</code> で <code>25,000,000 AUD</code> 減額）を適用します。残高が 0 より大きいため <code>positionState</code> は <code>Closed</code> にならず <strong><code>Formed</code> のまま継続</strong> します（併せて <code>price[0] -&gt; derivedQuantity</code> も残存対価 <code>24,600,000 USD</code> へ整合させます）。</li>
+            <li><strong><code>after[1]</code>（Replacement FX Forward）</strong>：行使分のみの想定元本 <strong><code>25,000,000 AUD</code> / <code>12,300,000 USD</code></strong>（<code>0.4920 USD/AUD</code>）、<code>payer: Party1 &rarr; receiver: Party2</code>、新しい <code>tradeIdentifier</code> で生成されます。</li>
+          </ul>
+        </li>
+      </ul>
+
+      <div class="callout callout-warning">
+        <div class="callout-title">補足：1 命令 <code>ExerciseInstruction</code>（<code>Create_Exercise</code>）を直接使う場合の注意点</div>
+        <p style="margin-bottom: 0;">
+          <code>exercise-swaption-full-physical-func-input.json</code> や <code>exercise-partial-exercise-func-input.json</code> のように <code>primitiveInstruction -&gt; exercise</code>（1 命令）で <code>Create_Exercise</code>（<code>event-common-func.rosetta:L498-L553</code>）を呼び出す別案もあります。ただし現行の <code>Create_Exercise</code> は、① <code>priceQuantity</code> に原取引の全額をそのままコピーする（<code>L533</code>。そのため一部行使の公式テスト出力 <code>exercise-partial-exercise-func-output.json</code> でも、残高 <code>11,000 EUR</code> に対して新スワップが <code>5,000 EUR</code> ではなく <code>16,000 EUR</code> になっている）、② <code>Update_ProductDirection</code>（<code>L563-L566</code>）が <code>SettlementPayout</code> ではなく <code>OptionPayout</code> を書き換える、③ <code>tradeDate</code> に原オプション約定日をコピーする（<code>L539</code>）という制限があるため、FX Vanilla Option の実務マッピングでは上記の 2 命令構成（または <code>Create_Exercise</code> の拡張実装）が確実です。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 3: NDO Cash-Settled Exercise -->
+    <section>
+      <h2>3. 非受渡オプション（NDO）の差金決済行使：<code>Observation</code> / <code>Reset</code> と <code>QuantityChange</code> + <code>ContingentTransfer</code></h2>
+      <p>
+        Lesson 0006 で確認した検証済み NDO <strong><code>fx-ex11-non-deliverable-option.json</code></strong>（ヨーロピアン USD Call / VEB Put：買手 <code>Party1</code>［PARTYA］、売手 <code>Party2</code>［ABN Amro］、基準通貨数量 <code>15,000,000 USD</code>、ストライク <i>K</i> = <code>1.15 VEB per USD</code>、対価金額 <code>17,250,000 VEB</code>、決済通貨 <code>USD</code>、フィキシング日兼満期日 <code>2001-04-09</code>［Reuters <code>VEB01</code>］、受渡日 <code>2001-04-11</code>）を用いて、差金決済オプションの権利行使フローを整理します。
+      </p>
+
+      <h3>3-1. NDO 差金行使の基本構造（Replacement Trade は生成しない）</h3>
+      <p>
+        NDO の権利行使では、参照通貨（<code>VEB</code>）の物理受渡を行わず差額のみを決済通貨（<code>USD</code>）で授受するため、<strong>Replacement Trade は生成せず、<code>after</code> は原オプション 1 件のみ（<code>after count = 1</code>）</strong>となります。一次ソースの公式テスト <code>exercise-cash-settled-func-input.json</code>（<code>L2-L50, L513-L515</code>）および <code>Qualify_Exercise</code> の第 1 分岐（<code>event-qualification-func.rosetta:L207-L209</code>）に基づく正規構成は次の 2 段階です。
+      </p>
+      <ol>
+        <li>
+          <strong>Step 1：Fixing レートの観測（<code>Observation</code>）と <code>Reset</code> 記録</strong><br />
+          フィキシング日（<code>2001-04-09</code>）に Reuters <code>VEB01</code> からスポットレート（例：<i>S</i><sub>fix</sub> = <code>1.25 VEB per USD</code>）を独立ルート型 <code>Observation</code>（<code>observable-event-type.rosetta:L102-L114</code>）として取得し、<code>ResetInstruction</code> &rarr; <code>Create_Reset</code>（<code>event-common-func.rosetta:L623-L633</code>）により <code>TradeState -&gt; resetHistory</code> へ追記します（Lesson 0011 と同一の監査証跡構造）。
+        </li>
+        <li>
+          <strong>Step 2：差金決済額の算出と <code>OptionExercise</code> イベント（<code>quantityChange</code> + <code>transfer</code>）</strong><br />
+          <i>S</i><sub>fix</sub> とストライク <i>K</i> から決済通貨（<code>USD</code>）の差金決済額を算出し、<code>intent: EventIntentEnum -&gt; OptionExercise</code> の単一 <code>Instruction</code> に以下 2 つのプリミティブを同梱します。
+          <ul>
+            <li><code>quantityChange</code>：<code>direction: Replace</code>、<code>quantity: 0 USD</code>（原 NDO を閉鎖）。</li>
+            <li><code>transfer</code>：<code>TransferState</code> 内に <strong><code>ContingentTransfer</code>（<code>transferType: ContingentTransferEnum -&gt; Exercise</code></strong>、<code>event-common-type.rosetta:L262-L265</code>、<code>product-common-settlement-enum.rosetta:L37</code>）を 1 本設定。</li>
+          </ul>
+        </li>
+      </ol>
+
+      <h3>3-2. NDO の差金決済額算出式と支払方向（NDF との決定的な違い）</h3>
+      <p>
+        NDO の差金計算では、NDF（Lesson 0011）と同様に <strong>決済通貨がクオート基準の分母（基準通貨 <code>perUnitOf</code>）か分子（対価通貨 <code>unit</code>）か</strong> によって除算・乗算が分かれます。一方で NDF との決定的な違いは、オプションは権利（非対称ペイオフ）であるため、<strong>イン・ザ・マネー（ITM）のときのみ行使され、支払方向は常に「売手（Seller）&rarr; 買手（Buyer）」の一方向</strong>になる点です（OTM の場合は差金が 0 となり権利消滅 Expiry へ進みます）。
+      </p>
+
+      <div class="callout">
+        <div class="callout-title">クオート基準別の NDO 差金決済額（決済通貨建て）</div>
+        <p style="margin-bottom: 0.5rem;">
+          <strong>ケース A：決済通貨が基準通貨（<code>perUnitOf</code>）の場合</strong>（例：<code>fx-ex11</code> の <code>VEB per USD</code>、決済通貨 <code>USD</code>、想定元本 <i>N</i><sub>settle</sub> = <code>15,000,000 USD</code>）
+        </p>
+        <math display="block">
+          <mrow>
+            <msub><mi>CashAmount</mi><mi>Call</mi></msub>
+            <mo>=</mo>
+            <mo>max</mo>
+            <mfenced separators="">
+              <mn>0</mn>
+              <mo>,</mo>
+              <mspace width="0.3em" />
+              <msub><mi>N</mi><mi>settle</mi></msub>
+              <mo>&times;</mo>
+              <mfrac>
+                <mrow><msub><mi>S</mi><mi>fix</mi></msub><mo>&minus;</mo><mi>K</mi></mrow>
+                <msub><mi>S</mi><mi>fix</mi></msub>
+              </mfrac>
+            </mfenced>
+            <mspace width="1.2em" />
+            <mtext>／</mtext>
+            <mspace width="1.2em" />
+            <msub><mi>CashAmount</mi><mi>Put</mi></msub>
+            <mo>=</mo>
+            <mo>max</mo>
+            <mfenced separators="">
+              <mn>0</mn>
+              <mo>,</mo>
+              <mspace width="0.3em" />
+              <msub><mi>N</mi><mi>settle</mi></msub>
+              <mo>&times;</mo>
+              <mfrac>
+                <mrow><mi>K</mi><mo>&minus;</mo><msub><mi>S</mi><mi>fix</mi></msub></mrow>
+                <msub><mi>S</mi><mi>fix</mi></msub>
+              </mfrac>
+            </mfenced>
+          </mrow>
+        </math>
+        <p style="margin: 0.75rem 0 0.5rem;">
+          <strong>ケース B：参照通貨が基準通貨（<code>perUnitOf</code>）の場合</strong>（例：<code>USD per BRL</code>、決済通貨 <code>USD</code>、参照通貨元本 <i>N</i><sub>ref</sub>）
+        </p>
+        <math display="block">
+          <mrow>
+            <msub><mi>CashAmount</mi><mi>Call</mi></msub>
+            <mo>=</mo>
+            <mo>max</mo>
+            <mfenced separators="">
+              <mn>0</mn>
+              <mo>,</mo>
+              <mspace width="0.3em" />
+              <msub><mi>N</mi><mi>ref</mi></msub>
+              <mo>&times;</mo>
+              <mo>(</mo><msub><mi>S</mi><mi>fix</mi></msub><mo>&minus;</mo><mi>K</mi><mo>)</mo>
+            </mfenced>
+            <mspace width="1.2em" />
+            <mtext>／</mtext>
+            <mspace width="1.2em" />
+            <msub><mi>CashAmount</mi><mi>Put</mi></msub>
+            <mo>=</mo>
+            <mo>max</mo>
+            <mfenced separators="">
+              <mn>0</mn>
+              <mo>,</mo>
+              <mspace width="0.3em" />
+              <msub><mi>N</mi><mi>ref</mi></msub>
+              <mo>&times;</mo>
+              <mo>(</mo><mi>K</mi><mo>&minus;</mo><msub><mi>S</mi><mi>fix</mi></msub><mo>)</mo>
+            </mfenced>
+          </mrow>
+        </math>
+        <p style="margin-top: 0.75rem; margin-bottom: 0;">
+          <strong><code>fx-ex11</code>（USD Call / VEB Put、<i>N</i><sub>USD</sub> = <code>15,000,000</code>、<i>K</i> = <code>1.15</code>）の数値検証</strong>：Fixing レートが <i>S</i><sub>fix</sub> = <code>1.25 VEB/USD</code> の場合、<i>S</i><sub>fix</sub> &gt; <i>K</i> のため ITM となり、差金決済額は <code>15,000,000 &times; (1.25 &minus; 1.15) / 1.25 = 1,200,000.00 USD</code>（売手 <code>party2</code>［ABN Amro］&rarr; 買手 <code>party1</code>［PARTYA］）と確定します。
+        </p>
+      </div>
+
+      <div class="code-header">
+        <span>推奨パターン：fx-ex11（NDO）差金行使の BusinessEvent イメージ（exercise-cash-settled-func-input.json 準拠）</span>
+      </div>
+      <pre><code>{
+  "intent": "OptionExercise",                         <span class="cm">// Qualify_Exercise 必須条件 (event-qualification-func.rosetta:L207)</span>
+  "eventDate": "2001-04-09",                          <span class="cm">// 行使日（Fixing日兼満期日）</span>
+  "effectiveDate": "2001-04-09",
+  "instruction": [ {
+    "before": { "@ref": "3da4113a" },                 <span class="cm">// Reset 追記済みの fx-ex11 TradeState</span>
+    "primitiveInstruction": {
+      "quantityChange": {                             <span class="cm">// 原 NDO の想定元本を 0 にして閉鎖</span>
+        "change": [ { "quantity": { "value": 0, "unit": { "currency": { "@data": "USD" } } } } ],
+        "direction": "Replace"
+      },
+      "transfer": {                                   <span class="cm">// 決済通貨 USD 1 本の ContingentTransfer</span>
+        "transferState": [ {
+          "transfer": {
+            "@type": "cdm.event.common.ContingentTransfer",
+            "quantity": { "value": 1200000.00, "unit": { "currency": { "@data": "USD" } } },
+            "asset": {
+              "@type": "cdm.base.staticdata.asset.common.Cash",
+              "identifier": [ { "identifier": { "@data": "USD" }, "identifierType": "CurrencyCode" } ],
+              "assetType": "Cash"
+            },
+            "settlementDate": { "adjustedDate": { "@data": "2001-04-11" } },
+            "payerReceiver": {
+              "payerPartyReference": { "@ref:external": "party2" },    <span class="cm">// 売手 (ABN Amro)</span>
+              "receiverPartyReference": { "@ref:external": "party1" }  <span class="cm">// 買手 (PARTYA)</span>
+            },
+            "transferType": "Exercise"                <span class="cm">// ContingentTransferEnum -> Exercise</span>
+          },
+          "transferStatus": "Pending"                 <span class="cm">// 受渡日 2001-04-11 完了時に Settled へ</span>
+        } ]
+      }
+    }
+  } ]
+}</code></pre>
+
+      <div class="callout">
+        <div class="callout-title">設計ポイント：NDO における <code>Reset</code> と <code>OptionExercise</code> のイベント分割</div>
+        <p style="margin-bottom: 0;">
+          推奨運用は、<strong>① 先に Fixing 観測の <code>Reset</code> イベント</strong>（<code>Qualify_Reset = True</code>、<code>trade</code> 不変・<code>resetHistory + 1</code>）を確定し、<strong>② 続けて <code>OptionExercise</code> イベント</strong>（<code>Qualify_Exercise = True</code>、<code>quantityChange</code> + <code>transfer</code>）を発行する <strong>2 イベント分離型</strong>です。なお、1 つの <code>PrimitiveInstruction</code> に <code>quantityChange</code>・<code>transfer</code>・<code>reset</code> を同時同梱しても <code>Qualify_Exercise</code> の第 1 分岐（<code>event-qualification-func.rosetta:L208-L209</code>）自体は <code>only exists</code> を要求していないため <code>True</code> になりますが、<code>Qualify_Reset</code>（<code>L670</code>）は <code>beforeTradeState -&gt; trade = afterTradeState -&gt; trade</code> を要求するため <code>quantityChange</code> と同梱すると <code>False</code> になります。また <code>Create_TradeState</code>（<code>event-common-func.rosetta:L2168-L2206</code>）の実行順は <code>quantityChange</code>（2番目）&rarr; <code>transfer</code>（6番目）&rarr; <code>reset</code>（7番目）となる点にも留意が必要です。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 4: Expiry & ClosedStateEnum -->
+    <section>
+      <h2>4. 権利消滅（Expiry / Unexercised）と <code>ClosedStateEnum</code> の設計</h2>
+      <p>
+        <strong>金融実務の意味</strong>：満期日（<code>expirationDate</code>）のカットオフ時刻（<code>expirationTime</code>、例：NY カット 10:00 / 東京カット 15:00）までに、市場レートが OTM である等の理由で権利が行使されなかった場合、オプション契約は効力を失い <strong>権利消滅（Expiry / Abandonment）</strong> となります。なお、契約に <code>ExerciseProcedure -&gt; automaticExercise</code> または <code>manualExercise -&gt; fallbackExercise</code>（<code>product-template-type.rosetta:L772-L820</code>）が定められている場合は、規定の閾値（<code>thresholdRate</code>、フォールバック既定は 0.10% = <code>0.001</code>）を超える ITM であれば自動行使へ進み、閾値未満または OTM の場合に権利消滅となります。
+      </p>
+
+      <h3>4-1. 推奨設計：権利消滅（Expiry）の CDM 表現</h3>
+      <p>
+        権利消滅では、Replacement Trade の生成も行使キャッシュフロー（<code>Transfer</code>）の発生もありません。CDM における正規の状態遷移は次の要素で構成します。
+      </p>
+      <ul>
+        <li><strong>命令（<code>PrimitiveInstruction</code>）</strong>：<code>quantityChange</code>（<code>direction: Replace</code>、基準通貨数量を <code>0</code> に設定）のみを実行する（<code>Create_TerminationInstruction</code>：<code>event-common-func.rosetta:L2080-L2108</code> と同型の数量ゼロ化）。</li>
+        <li><strong>結果状態（<code>after[0] -&gt; state</code>）</strong>：<code>positionState: PositionStatusEnum -&gt; Closed</code>（<code>event-position-enum.rosetta:L9</code>）とし、<code>State -&gt; condition ClosedStateExists</code>（<code>event-common-type.rosetta:L239-L241</code>）に従って <code>closedState</code> に <strong><code>state: ClosedStateEnum -&gt; Expired</code></strong>（<code>event-common-enum.rosetta:L179</code>、<code>&lt;"The (option) contract has expired without being exercised."&gt;</code>）および <code>activityDate: &lt;expirationDate&gt;</code>（<code>event-common-type.rosetta:L783</code>）を設定する。</li>
+        <li><strong><code>transferHistory</code> と <code>resetHistory</code></strong>：行使決済の <code>Transfer</code> は追加しない（約定時のプレミアム <code>UnscheduledTransfer</code> のみが残る）。NDO で満期日に OTM を確認した Fixing 観測を監査証跡として残す場合は、権利消滅前に通常の <code>Reset</code> イベントで <code>resetHistory</code> へ記録しておく。</li>
+      </ul>
+
+      <h3>4-2. 閉鎖 3 ケースの対比（現物行使 vs 差金行使 vs 権利消滅 vs 途中解約）</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>ライフサイクル事象</th>
+            <th><code>BusinessEvent -&gt; intent</code></th>
+            <th><code>PrimitiveInstruction</code> 構成</th>
+            <th><code>after</code> 件数</th>
+            <th>原オプションの理論上の <code>ClosedStateEnum</code></th>
+            <th>現行 <code>Qualify_*</code> 認定結果</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>現物全額行使</strong><br />（Vanilla FX Option）</td>
+            <td><code>OptionExercise</code></td>
+            <td>2命令：<code>quantityChange(0)</code> + <code>execution</code><br />（または 1命令 <code>exercise</code>）</td>
+            <td><strong>2 件</strong><br />（原 Closed + 新 Forward）</td>
+            <td><code>Exercised</code><br />（新取引は <code>Executed</code> / <code>Formed</code>）</td>
+            <td><code>Qualify_Exercise = True</code></td>
+          </tr>
+          <tr>
+            <td><strong>現物一部行使</strong><br />（American / Partial）</td>
+            <td><code>OptionExercise</code></td>
+            <td>2命令：<code>quantityChange(残高)</code> + <code>execution</code><br />（または 1命令 <code>exercise</code>）</td>
+            <td><strong>2 件</strong><br />（原 Formed + 新 Forward）</td>
+            <td><strong>閉鎖しない</strong><br />（<code>closedState</code> 不在）</td>
+            <td><code>Qualify_Exercise = True</code></td>
+          </tr>
+          <tr>
+            <td><strong>差金全額行使</strong><br />（NDO）</td>
+            <td><code>OptionExercise</code></td>
+            <td>1命令：<code>quantityChange(0)</code> + <code>transfer</code>（<code>ContingentTransfer: Exercise</code>）</td>
+            <td><strong>1 件</strong><br />（原 Closed のみ）</td>
+            <td><code>Exercised</code></td>
+            <td><code>Qualify_Exercise = True</code></td>
+          </tr>
+          <tr>
+            <td><strong>権利消滅（Expiry）</strong><br />（OTM / 未行使）</td>
+            <td><strong>不在</strong><br />（専用 Enum 未定義）</td>
+            <td>1命令：<code>quantityChange(0)</code> のみ<br />（<code>transfer</code> なし）</td>
+            <td><strong>1 件</strong><br />（原 Closed のみ）</td>
+            <td><code>Expired</code><br />（<code>event-common-enum.rosetta:L179</code>）</td>
+            <td><code>Qualify_Expiry</code> 不在<br />（<code>Terminated</code> なら <code>Qualify_Termination = True</code>）</td>
+          </tr>
+          <tr>
+            <td><strong>満期前の途中全解約</strong><br />（合意解約・Lesson 0009）</td>
+            <td>不在</td>
+            <td>1命令：<code>quantityChange(0)</code> + 任意 <code>UnscheduledTransfer (Termination)</code></td>
+            <td><strong>1 件</strong><br />（原 Closed のみ）</td>
+            <td><code>Terminated</code></td>
+            <td><code>Qualify_Termination = True</code></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-warning">
+        <div class="callout-title">一次ソース確認：現行 CDM に <code>Qualify_Expiry</code> と <code>EventIntentEnum -&gt; OptionExpiry</code> は存在しない</div>
+        <p style="margin-bottom: 0;">
+          <code>event-qualification-func.rosetta</code> 全 35 件の <code>Qualify_*</code> 関数および <code>event-common-enum.rosetta:L27-L50</code> の <code>EventIntentEnum</code> には、権利消滅（Expiry / Expiration）専用の関数・列挙値が未定義です。さらに <code>Create_TradeState</code>（<code>event-common-func.rosetta:L2244-L2250</code>）は、<code>QuantityChange</code> で数量が 0 になって <code>positionState = Closed</code> に遷移すると、一律に <code>closedState -&gt; state: ClosedStateEnum -&gt; Terminated</code> を設定するため、そのままでは <code>Qualify_Termination</code>（<code>event-qualification-func.rosetta:L841-L860</code>）と区別がつきません。したがって実務システムでオプションの「権利消滅（Expiry）」と「合意による途中解約（Termination）」および「権利行使（Exercise）」を識別するには、<code>ClosedState -&gt; state</code> を <strong><code>Expired</code> / <code>Terminated</code> / <code>Exercised</code> へ明示設定し、<code>activityDate</code> を埋める後処理</strong>を設計に含める必要があります。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 5: Current .rosetta Implementation Gaps & Review Checklist -->
+    <section>
+      <h2>5. 現行 <code>.rosetta</code> 実装の制約・既知ギャップとレビューチェックリスト</h2>
+      <p>
+        為替オプションのライフサイクルを CDM 一次ソースに基づいて設計・レビューする際、モデル定義（型・Enum）と標準関数（<code>func</code>）・公式テストデータとの間に存在する以下の 6 点を押さえておくと、実装時の不具合を未然に防げます。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24%;">検証対象・一次ソース箇所</th>
+            <th style="width: 18%;">区分</th>
+            <th style="width: 58%;">一次ソース上の事実と FX オプション実装時の実務対応</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>Update_ProductDirection</code><br /><span class="cite-badge">event-common-func.rosetta:L554-L567</span></td>
+            <td>関数実装ギャップ</td>
+            <td>コメント上は Put 行使時の方向反転用だが、<code>L563-L566</code> が <code>after -&gt; economicTerms -&gt; payout -&gt; OptionPayout -&gt; payerReceiver</code> を書き換えている。<code>Create_NonTransferableProduct</code>（<code>L575-L577</code>）が生成するのは <code>SettlementPayout</code> のため、FX Put 行使では 2 命令構成（<code>quantityChange</code> + <code>execution</code>）で <code>SettlementPayout -&gt; payerReceiver</code> を明示反転するか、関数を拡張する。</td>
+          </tr>
+          <tr>
+            <td><code>Create_Exercise</code> の数量・属性コピー<br /><span class="cite-badge">event-common-func.rosetta:L529-L543</span><br /><span class="cite-badge">exercise-partial-exercise-func-output.json</span></td>
+            <td>関数実装ギャップ<br />（テスト出力確認済）</td>
+            <td><code>L533</code> が <code>originalTrade</code> の <code>priceQuantity</code> を丸ごとコピーするため、① 一部行使でも新取引に行使前全額が入る（公式出力 <code>exercise-partial-exercise-func-output.json</code> でも残 <code>11,000 EUR</code> に対し新取引が <code>16,000 EUR</code> になっている）、② FX オプションのストライク・受渡日・<code>partyRole</code>（<code>Trade -&gt; condition SettlementPayout</code>：<code>event-common-type.rosetta:L310-L314</code> 必須の <code>Buyer</code>/<code>Seller</code>）が新取引へ引き継がれない、③ <code>tradeDate</code> が原オプション約定日（<code>event-common-func.rosetta:L539</code>）になる。2 命令構成ならこれらをすべて正確に設定可能。</td>
+          </tr>
+          <tr>
+            <td><code>Create_TradeState</code> の <code>closedState</code> 固定値<br /><span class="cite-badge">event-common-func.rosetta:L2244-L2250</span><br /><span class="cite-badge">exercise-cash-settled-func-output.json</span></td>
+            <td>関数実装ギャップ<br />（TODO コメント有）</td>
+            <td><code>positionState = Closed</code> 時に <code>state: ClosedStateEnum -&gt; Terminated</code>、<code>activityDate: empty</code> を固定設定する（<code>exercise-cash-settled-func-output.json</code>・<code>exercise-swaption-full-physical-func-output.json</code> でも <code>closedState: Terminated</code> が出力される）。全額行使時は <code>Exercised</code>、権利消滅時は <code>Expired</code> と <code>activityDate</code> を後処理で設定する。</td>
+          </tr>
+          <tr>
+            <td><code>UpdatePriceAmountForEachMatchingQuantity</code><br /><span class="cite-badge">product-common-settlement-func.rosetta:L107-L109</span></td>
+            <td>関数実装ギャップ</td>
+            <td><code>QuantityChange</code> 実行時、<code>quantity -&gt; value</code> は更新されるが、<code>price[0] -&gt; derivedQuantity</code>（対価通貨金額、例：<code>36,900,000 USD</code>）は自動再計算・ゼロ化されない。一部行使・全額行使・Expiry の際は対価通貨の <code>derivedQuantity</code> も整合更新する必要がある。</td>
+          </tr>
+          <tr>
+            <td><code>Qualify_Exercise</code> のコメントと実装差分<br /><span class="cite-badge">event-qualification-func.rosetta:L198-L213</span></td>
+            <td>ドキュメント差分</td>
+            <td><code>L198</code> の説明文には「残高 0・<code>closedState = Terminated</code>」と記されているが、実際の判定式（<code>L206-L213</code>）は <code>intent = OptionExercise</code> と 3 種のプリミティブ構成のみを検査するため、残高が残る一部行使も <code>True</code> と認定される。</td>
+          </tr>
+          <tr>
+            <td>Expiry（権利消滅）専用関数の不在<br /><span class="cite-badge">event-qualification-func.rosetta:L1-L869</span><br /><span class="cite-badge">event-common-enum.rosetta:L27-L50, L179</span></td>
+            <td>モデル範囲ギャップ</td>
+            <td><code>ClosedStateEnum -&gt; Expired</code> は定義済みだが、<code>Qualify_Expiry</code>・<code>Create_Expiry</code>・<code>EventIntentEnum -&gt; OptionExpiry</code> は未定義。<code>QuantityChange(Replace, 0)</code> 単独実行と <code>closedState: Expired</code> 設定を組み合わせて運用する。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 6: Interactive Mapping Exercise -->
+    <section>
+      <h2>6. 実践演習①：為替オプション（Vanilla / NDO）ライフサイクル実務シナリオ &harr; CDM マッピング検証</h2>
+      <p>
+        各実務シナリオに対し、一次ソースの型・制約・関数仕様に適合する正規の CDM 構成を選択して「検証」を押してください。
+      </p>
+
+      <div class="mapping-container">
+        <!-- Mapping 1 -->
+        <div class="mapping-item"
+          data-answer="intent: OptionExercise で 2 命令構成とし、命令①で原オプションを quantityChange(Replace, 0 AUD) で閉鎖、命令②の execution で SettlementPayout（payer: Party1 -> receiver: Party2、price: 0.4920 USD/AUD、quantity: 75M AUD、derivedQuantity: 36.9M USD、valueDate: 2002-06-06、partyRoles: Buyer/Seller）を生成する"
+          data-explanation="Put オプション（<code>fx-ex09</code>）の現物行使では、買手（<code>Party1</code>）が基準通貨 <code>75M AUD</code> を売手（<code>Party2</code>）へ引き渡すため、新 <code>SettlementPayout</code> の <code>payerReceiver</code> を <code>Party1 &rarr; Party2</code> へ反転します。<code>Qualify_Exercise</code>（<code>event-qualification-func.rosetta:L210-L211</code>）の第 2 分岐である 2 命令構成（<code>quantityChange</code> + <code>execution</code>）を用いれば、ストライクの <code>price[0]</code> 統合、<code>valueDate</code>、および <code>Trade -&gt; condition SettlementPayout</code>（<code>event-common-type.rosetta:L310-L314</code>）が要求する <code>partyRole</code>（<code>Buyer</code> / <code>Seller</code>）まで過不足なく設定できます。">
+          <div class="mapping-prompt">
+            演習 1：<code>fx-ex09</code>（European AUD Put / USD Call、買手 <code>Party1</code>・売手 <code>Party2</code>、<code>75,000,000 AUD</code> @ <code>0.4920 USD/AUD</code>、受渡日 <code>2002-06-06</code>）が満期日 <code>2002-06-04</code> に全額現物行使された。最も整合性の高い正規の CDM イベント構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="intent: OptionExercise で 1 命令構成（quantityChange(0) + ContingentTransfer 2本）とし、Replacement Trade は生成しない">intent: OptionExercise で 1 命令構成（quantityChange(0) + ContingentTransfer 2本）とし、Replacement Trade は生成しない</option>
+              <option value="intent: OptionExercise で 2 命令構成とし、命令①で原オプションを quantityChange(Replace, 0 AUD) で閉鎖、命令②の execution で SettlementPayout（payer: Party1 -> receiver: Party2、price: 0.4920 USD/AUD、quantity: 75M AUD、derivedQuantity: 36.9M USD、valueDate: 2002-06-06、partyRoles: Buyer/Seller）を生成する">intent: OptionExercise で 2 命令構成とし、命令①で原オプションを quantityChange(Replace, 0 AUD) で閉鎖、命令②の execution で SettlementPayout（payer: Party1 -&gt; receiver: Party2、price: 0.4920 USD/AUD、quantity: 75M AUD、derivedQuantity: 36.9M USD、valueDate: 2002-06-06、partyRoles: Buyer/Seller）を生成する</option>
+              <option value="intent を空のまま 2 命令構成とし、命令②の SettlementPayout は原 OptionPayout と同じ payer: Party2 -> receiver: Party1 を維持する">intent を空のまま 2 命令構成とし、命令②の SettlementPayout は原 OptionPayout と同じ payer: Party2 -&gt; receiver: Party1 を維持する</option>
+              <option value="TermsChangeInstruction で原取引の OptionPayout を SettlementPayout へ直接上書きし、after は 1 件のまま継続する">TermsChangeInstruction で原取引の OptionPayout を SettlementPayout へ直接上書きし、after は 1 件のまま継続する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 2 -->
+        <div class="mapping-item"
+          data-answer="after[0] の原オプションは quantityChange で残存 50,000,000 AUD（derivedQuantity: 24,600,000 USD）・positionState: Formed のまま維持し、after[1] に 25,000,000 AUD（12,300,000 USD）の Replacement FX Forward を生成する"
+          data-explanation="アメリカン・オプション（<code>fx-ex10</code>）の一部行使では、未行使残高（<code>50M AUD</code>）が存在するため原取引は閉鎖せず <code>Formed</code> のまま継続し、行使分（<code>25M AUD</code> / <code>12.3M USD</code>）のみを新しい Replacement Trade として生成します。<code>Qualify_Exercise</code>（<code>event-qualification-func.rosetta:L206-L213</code>）は残高 0 を要求しないため一部行使でも <code>True</code> になります。">
+          <div class="mapping-prompt">
+            演習 2：<code>fx-ex10</code>（American AUD Put、<code>75,000,000 AUD</code> @ <code>0.4920 USD/AUD</code>）について、期間途中に <code>25,000,000 AUD</code> のみ一部行使（Partial Exercise）された場合の <code>after</code>（2 件の <code>TradeState</code>）の正規の状態は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="after[0] の原オプションは Closed / Exercised に閉鎖し、after[1] に残存 50,000,000 AUD の新オプションと after[2] に 25,000,000 AUD の Forward を作る">after[0] の原オプションは Closed / Exercised に閉鎖し、after[1] に残存 50,000,000 AUD の新オプションと after[2] に 25,000,000 AUD の Forward を作る</option>
+              <option value="Create_Exercise をそのまま呼び、after[0] を 50,000,000 AUD・after[1] の新 Forward も原取引コピーのまま 75,000,000 AUD とする">Create_Exercise をそのまま呼び、after[0] を 50,000,000 AUD・after[1] の新 Forward も原取引コピーのまま 75,000,000 AUD とする</option>
+              <option value="after[0] の原オプションは quantityChange で残存 50,000,000 AUD（derivedQuantity: 24,600,000 USD）・positionState: Formed のまま維持し、after[1] に 25,000,000 AUD（12,300,000 USD）の Replacement FX Forward を生成する">after[0] の原オプションは quantityChange で残存 50,000,000 AUD（derivedQuantity: 24,600,000 USD）・positionState: Formed のまま維持し、after[1] に 25,000,000 AUD（12,300,000 USD）の Replacement FX Forward を生成する</option>
+              <option value="一部行使は OptionExercise ではなく PartialTermination に該当するため、intent は空で quantityChange のみ実行する">一部行使は OptionExercise ではなく PartialTermination に該当するため、intent は空で quantityChange のみ実行する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 3 -->
+        <div class="mapping-item"
+          data-answer="Reset で 1.25 VEB/USD を resetHistory に記録した後、intent: OptionExercise の 1 命令（quantityChange(Replace, 0 USD) + ContingentTransfer [transferType: Exercise, 1,200,000 USD, party2 -> party1, settlementDate: 2001-04-11]）を実行し、after は 1 件とする"
+          data-explanation="<code>fx-ex11</code> は <code>VEB per USD</code>（決済通貨 <code>USD</code> が基準通貨）の USD Call NDO のため、<i>S</i><sub>fix</sub> = <code>1.25</code> での差金決済額は <code>15,000,000 &times; (1.25 &minus; 1.15) / 1.25 = 1,200,000 USD</code> です。NDO の差金行使は Replacement Trade を作らず（<code>after count = 1</code>）、<code>Qualify_Exercise</code> の第 1 分岐（<code>event-qualification-func.rosetta:L208-L209</code>）と検証済み JSON <code>exercise-cash-settled-func-input.json</code> に沿って <code>quantityChange</code> + <code>ContingentTransfer (transferType: Exercise)</code>（売手 <code>party2 &rarr;</code> 買手 <code>party1</code>）を用います。">
+          <div class="mapping-prompt">
+            演習 3：<code>fx-ex11</code>（NDO：USD Call / VEB Put、<code>15,000,000 USD</code>、<i>K</i> = <code>1.15 VEB/USD</code>、決済通貨 <code>USD</code>、買手 <code>party1</code>・売手 <code>party2</code>、受渡日 <code>2001-04-11</code>）において、Fixing レート <i>S</i><sub>fix</sub> = <code>1.25 VEB/USD</code> が観測された場合の正規の差金行使構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Reset で 1.25 VEB/USD を resetHistory に記録した後、intent: OptionExercise の 1 命令（quantityChange(Replace, 0 USD) + ContingentTransfer [transferType: Exercise, 1,200,000 USD, party2 -> party1, settlementDate: 2001-04-11]）を実行し、after は 1 件とする">Reset で 1.25 VEB/USD を resetHistory に記録した後、intent: OptionExercise の 1 命令（quantityChange(Replace, 0 USD) + ContingentTransfer [transferType: Exercise, 1,200,000 USD, party2 -&gt; party1, settlementDate: 2001-04-11]）を実行し、after は 1 件とする</option>
+              <option value="ExerciseInstruction で Create_Exercise を呼び、Replacement Trade として NDF（SettlementPayout + cashSettlementTerms）を新規生成する">ExerciseInstruction で Create_Exercise を呼び、Replacement Trade として NDF（SettlementPayout + cashSettlementTerms）を新規生成する</option>
+              <option value="差金は 15,000,000 × (1.25 - 1.15) = 1,500,000 USD となるため、UnscheduledTransfer（transferType: Premium）で party1 -> party2 へ記録する">差金は 15,000,000 &times; (1.25 &minus; 1.15) = 1,500,000 USD となるため、UnscheduledTransfer（transferType: Premium）で party1 -&gt; party2 へ記録する</option>
+              <option value="USD 15,000,000 と VEB 17,250,000 の 2 本の ScheduledTransfer を生成し、trade の数量は変更しない">USD 15,000,000 と VEB 17,250,000 の 2 本の ScheduledTransfer を生成し、trade の数量は変更しない</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 4 -->
+        <div class="mapping-item"
+          data-answer="Replacement Trade や行使 Transfer は生成せず、quantityChange(Replace, 0) で数量を 0 にした上で positionState: Closed、closedState: { state: Expired, activityDate: 2001-04-09 } を設定する（必要に応じ事前に Fixing Reset を記録）"
+          data-explanation="<i>S</i><sub>fix</sub> = <code>1.10 VEB/USD</code> &lt; <i>K</i> = <code>1.15</code> のため USD Call NDO は OTM となり権利消滅（Expiry）します。オプションでは NDF のように買手が売手へ差金を支払うことはなく、行使 <code>Transfer</code> は発生しません。<code>ClosedStateEnum -&gt; Expired</code>（<code>event-common-enum.rosetta:L179</code>）および <code>activityDate</code> を設定して閉鎖します（<code>Create_TradeState</code>［<code>event-common-func.rosetta:L2247</code>］は一律 <code>Terminated</code> を入れるため後処理で <code>Expired</code> へ設定）。">
+          <div class="mapping-prompt">
+            演習 4：<code>fx-ex11</code>（USD Call / VEB Put NDO、<i>K</i> = <code>1.15 VEB/USD</code>）の満期・フィキシング日 <code>2001-04-09</code> に、観測レートが <i>S</i><sub>fix</sub> = <code>1.10 VEB/USD</code>（OTM）となった場合の正規のライフサイクル処理は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="NDF と同様に差額 681,818.18 USD を算出し、買手 party1 -> 売手 party2 の ContingentTransfer（Exercise）を生成する">NDF と同様に差額 681,818.18 USD を算出し、買手 party1 -&gt; 売手 party2 の ContingentTransfer（Exercise）を生成する</option>
+              <option value="intent: OptionExercise とし、金額 0 USD の ContingentTransfer（Exercise）を transferHistory に追加して閉鎖する">intent: OptionExercise とし、金額 0 USD の ContingentTransfer（Exercise）を transferHistory に追加して閉鎖する</option>
+              <option value="Replacement Trade や行使 Transfer は生成せず、quantityChange(Replace, 0) で数量を 0 にした上で positionState: Closed、closedState: { state: Expired, activityDate: 2001-04-09 } を設定する（必要に応じ事前に Fixing Reset を記録）">Replacement Trade や行使 Transfer は生成せず、quantityChange(Replace, 0) で数量を 0 にした上で positionState: Closed、closedState: { state: Expired, activityDate: 2001-04-09 } を設定する（必要に応じ事前に Fixing Reset を記録）</option>
+              <option value="Qualify_Expiry を成立させるため EventIntentEnum -> OptionExpiry を指定し、Create_Expiry を呼び出す">Qualify_Expiry を成立させるため EventIntentEnum -&gt; OptionExpiry を指定し、Create_Expiry を呼び出す</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 5 -->
+        <div class="mapping-item"
+          data-answer="UnscheduledTransfer（transferType: Premium）を約定時のプレミアム受渡に、ContingentTransfer（transferType: Exercise）を NDO 差金行使に、ScheduledTransfer（transferType: Principal）を現物行使後の FX Forward 受渡にそれぞれ使い分ける"
+          data-explanation="一次ソースの <code>choice Transfer</code>（<code>event-common-type.rosetta:L249-L270</code>）および <code>product-common-settlement-enum.rosetta:L10-L38</code> では、オプション・プレミアムは <code>UnscheduledTransfer (Premium)</code>（<code>fx-ex09:L186, L219</code>）、差金行使は <code>ContingentTransfer (Exercise)</code>（<code>exercise-cash-settled-func-input.json:L22, L47</code>）、現物行使で生じた FX Forward の 2 通貨交換は <code>ScheduledTransfer (Principal)</code> として明確に分類されています。">
+          <div class="mapping-prompt">
+            演習 5：為替オプションのライフサイクル全体を通じて発生する 3 種類の資金移動（① 約定時のオプション・プレミアム、② NDO 差金行使時の差金支払、③ Vanilla 現物行使後の Replacement FX Forward の 2 通貨交換）に対する <code>choice Transfer</code> の正規の使い分けは？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="3 種類すべてを ScheduledTransfer（transferType: Principal）に統一して transferHistory へ格納する">3 種類すべてを ScheduledTransfer（transferType: Principal）に統一して transferHistory へ格納する</option>
+              <option value="約定プレミアムは ContingentTransfer（Exercise）、NDO 差金行使は ScheduledTransfer（Performance）、FX Forward 受渡は UnscheduledTransfer（Return）を使う">約定プレミアムは ContingentTransfer（Exercise）、NDO 差金行使は ScheduledTransfer（Performance）、FX Forward 受渡は UnscheduledTransfer（Return）を使う</option>
+              <option value="UnscheduledTransfer（transferType: Premium）を約定時のプレミアム受渡に、ContingentTransfer（transferType: Exercise）を NDO 差金行使に、ScheduledTransfer（transferType: Principal）を現物行使後の FX Forward 受渡にそれぞれ使い分ける">UnscheduledTransfer（transferType: Premium）を約定時のプレミアム受渡に、ContingentTransfer（transferType: Exercise）を NDO 差金行使に、ScheduledTransfer（transferType: Principal）を現物行使後の FX Forward 受渡にそれぞれ使い分ける</option>
+              <option value="プレミアムは TradeState -> valuationHistory に格納し、transferHistory には行使後の資金移動のみ記録する">プレミアムは TradeState -&gt; valuationHistory に格納し、transferHistory には行使後の資金移動のみ記録する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 7: Retrieval Practice Quiz -->
+    <section>
+      <h2>7. 実践演習②：記憶定着4択クイズ（Retrieval Practice）</h2>
+      <p>
+        上の本文を見ずに、一次ソースの型・制約・関数仕様を記憶から引き出して回答してください（選択肢をクリックすると即座にフィードバックが表示されます）。
+      </p>
+
+      <div class="quiz-container">
+        <!-- Q1: Correct = index 2 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>Qualify_Exercise</code>（<code>event-qualification-func.rosetta:L206-L213</code>）は <code>businessEvent -&gt; intent = EventIntentEnum -&gt; OptionExercise</code> を必須とした上で、① 1命令の <code>quantityChange</code> + <code>transfer</code>、② 2命令の <code>quantityChange</code> + <code>execution</code>、③ 1命令の <code>exercise</code> の 3 構成を認定します。残高 0 や <code>ClosedState</code> は判定式に含まれません。">
+          <div class="quiz-q-title">
+            Q1. <code>Qualify_Exercise</code> の一次ソース実装（<code>event-qualification-func.rosetta:L206-L213</code>）に関する記述として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">意図属性は空が必須で残高零と閉鎖状態への遷移を常に要求する</button>
+            <button class="quiz-option-btn">行使プリミティブ単独のみを認定し二命令の執行構成は対象外だ</button>
+            <button class="quiz-option-btn">権利行使の意図が必須で三種の命令構成を認定し一部行使も真だ</button>
+            <button class="quiz-option-btn">現金決済の差金行使には非対応で現物決済の置換取引のみ認定だ</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q2: Correct = index 0 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>fx-ex09</code> のような AUD Put / USD Call では、原 <code>OptionPayout</code> は <code>payer: Party2 (Seller) &rarr; receiver: Party1 (Buyer)</code> ですが、現物行使後は買手が基準通貨 <code>AUD</code> を売手へ引き渡すため、新 <code>SettlementPayout</code> の <code>payerReceiver</code> は <code>payer: Party1 &rarr; receiver: Party2</code> へ反転します。なお現行 <code>Update_ProductDirection</code>（<code>event-common-func.rosetta:L563-L566</code>）は <code>OptionPayout</code> 側を書き換える実装ギャップがあります。">
+          <div class="quiz-q-title">
+            Q2. 基準通貨 AUD の Put オプション（買手 <code>Party1</code>・売手 <code>Party2</code>）を現物行使した際の Replacement <code>SettlementPayout</code> の方向と <code>Update_ProductDirection</code> について正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">買手支払へ反転が必要だが現行関数はオプション側を書き換える</button>
+            <button class="quiz-option-btn">売手支払のまま維持が必要で現行関数は決済側を自動で反転する</button>
+            <button class="quiz-option-btn">コール行使時のみ反転が必要でプット行使時は方向を変更しない</button>
+            <button class="quiz-option-btn">決済ペイアウトは作らず原取引の買手売手属性のみを入れ替える</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q3: Correct = index 3 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="<code>Create_Exercise</code>（<code>event-common-func.rosetta:L533</code>）は <code>originalTrade -&gt; trade -&gt; tradeLot only-element -&gt; priceQuantity</code> をそのまま新取引へコピーするため、一部行使の検証済みテスト出力 <code>exercise-partial-exercise-func-output.json</code> でも残高 <code>11,000 EUR</code> に対して新取引が <code>5,000 EUR</code> ではなく <code>16,000 EUR</code> になります。FX の一部行使を正確に行うには 2 命令構成（<code>quantityChange</code> + <code>execution</code>）または関数拡張が必要です。">
+          <div class="quiz-q-title">
+            Q3. 現行 <code>Create_Exercise</code>（<code>event-common-func.rosetta:L498-L553</code>）を一部行使にそのまま適用した場合の一次ソース上の挙動として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">原取引の減額分を自動で引き算し新取引へ行使分だけを設定する</button>
+            <button class="quiz-option-btn">原取引を強制閉鎖して残存元本と行使分の二件を新規に分割する</button>
+            <button class="quiz-option-btn">一部行使は事前条件で拒否されて例外が発生し取引を生成しない</button>
+            <button class="quiz-option-btn">原取引の元の数量を新取引へそのまま複写し行使差分と一致せず</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q4: Correct = index 1 (All 4 options = 28 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="NDO の差金決済行使では Replacement Trade を生成せず（<code>after count = 1</code>）、<code>intent: OptionExercise</code> の単一命令内に <code>quantityChange</code>（数量 0 への <code>Replace</code>）と <code>transfer</code>（<code>ContingentTransfer</code>、<code>transferType: Exercise</code>、売手 &rarr; 買手の決済通貨 1 本）を組み合わせて表現します（<code>exercise-cash-settled-func-input.json</code>）。">
+          <div class="quiz-q-title">
+            Q4. NDO（非受渡為替オプション）が ITM で差金決済行使された場合の正規の CDM イベント構成として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">新規の先渡取引を生成し二通貨の予定移動履歴を二本追記する</button>
+            <button class="quiz-option-btn">新取引は作らず数量変更と条件付移動で行使額を一本記録する</button>
+            <button class="quiz-option-btn">契約条件変更で決済通貨のみ置換し数量と履歴は変更せず保つ</button>
+            <button class="quiz-option-btn">行使命令で差金先渡を作り売手から買手へ参照通貨を移動する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q5: Correct = index 2 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>ClosedStateEnum</code>（<code>event-common-enum.rosetta:L178-L179</code>）には <code>Exercised</code> と <code>Expired</code> が定義されていますが、<code>Create_TradeState</code>（<code>event-common-func.rosetta:L2244-L2250</code>）は <code>positionState = Closed</code> 時に一律 <code>ClosedStateEnum -&gt; Terminated</code> と <code>activityDate: empty</code> を設定します。また <code>Qualify_Expiry</code> は現行 <code>event-qualification-func.rosetta</code> に存在しません。">
+          <div class="quiz-q-title">
+            Q5. オプションの全額行使・権利消滅（Expiry）における <code>ClosedStateEnum</code> と現行 <code>Create_TradeState</code> の挙動について正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">権利消滅専用の認定関数があり自動で消滅状態と日付を設定する</button>
+            <button class="quiz-option-btn">閉鎖理由の列挙型に権利行使と権利消滅の値はそもそも未定義だ</button>
+            <button class="quiz-option-btn">列挙値は定義済だが標準関数は一律解約状態を出すため補完要だ</button>
+            <button class="quiz-option-btn">残高が零でも閉鎖状態は省略でき位置状態のみ閉鎖へ遷移できる</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q6: Correct = index 0 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>fx-ex11</code>（USD Call / VEB Put、<code>VEB per USD</code>）のような決済通貨が基準通貨の NDO では、ITM 時（<i>S</i><sub>fix</sub> &gt; <i>K</i>）に <i>N</i><sub>USD</sub> &times; (<i>S</i><sub>fix</sub> &minus; <i>K</i>) / <i>S</i><sub>fix</sub> で決済通貨建て差金を算出し、常に売手から買手へ支払います。OTM 時（<i>S</i><sub>fix</sub> &le; <i>K</i>）は買手からの支払は発生せず、権利消滅（Expiry）となります。">
+          <div class="quiz-q-title">
+            Q6. NDO（非受渡為替オプション）と NDF（非受渡先渡）における Fixing 後の差金決済額および支払方向の比較として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">権利行使時のみ売手から買手へ一方向で支払い圏外なら消滅する</button>
+            <button class="quiz-option-btn">圏外でも差額の絶対値で買手から売手へ反転して差金決済を行う</button>
+            <button class="quiz-option-btn">決済通貨が分母でも除算せず乗算のみで決済通貨額を直接求める</button>
+            <button class="quiz-option-btn">行使時は常に参照通貨建ての現金移動を履歴へ二本追加して完了</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer: Primary Source Recommendation & Agent Reminder -->
+    <footer class="lesson-footer">
+      <div class="callout">
+        <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>権利行使・決済・閉鎖の型定義</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-common-type.rosetta</code>（<code>Instruction</code> L31-L43、<code>PrimitiveInstruction</code> L45-L58、<code>ExerciseInstruction</code> L129-L142、<code>State</code> / <code>Transfer</code> / <code>UnscheduledTransfer</code> / <code>ContingentTransfer</code> L235-L274、<code>Trade -&gt; condition SettlementPayout</code> L310-L314、<code>ClosedState</code> L780-L785）、<code>product-template-type.rosetta</code>（<code>ExerciseTerms</code> / <code>AutomaticExercise</code> / <code>ExerciseProcedure</code> / <code>ManualExercise</code> L720-L820）
+          </li>
+          <li>
+            <strong>列挙型</strong>：<code>event-common-enum.rosetta</code>（<code>EventIntentEnum -&gt; OptionExercise</code> L44、<code>ClosedStateEnum -&gt; Exercised / Expired / Terminated</code> L175-L182）、<code>event-position-enum.rosetta</code>（<code>PositionStatusEnum</code> L4-L9）、<code>product-common-settlement-enum.rosetta</code>（<code>ScheduledTransferEnum</code> / <code>UnscheduledTransferEnum -&gt; Premium</code> / <code>ContingentTransferEnum -&gt; Exercise</code> L10-L38）
+          </li>
+          <li>
+            <strong>状態遷移・数量更新・Qualification 関数</strong>：<code>event-common-func.rosetta</code>（<code>Create_Execution</code> L441-L471、<code>Create_Exercise</code> L498-L553、<code>Update_ProductDirection</code> L554-L567、<code>Create_NonTransferableProduct</code> L568-L577、<code>Create_QuantityChange</code> L964-L1019、<code>Create_TerminationInstruction</code> L2080-L2108、<code>Create_BusinessEvent</code> L2110-L2142、<code>Create_TradeState</code> L2147-L2250）、<code>event-qualification-func.rosetta</code>（<code>Qualify_Exercise</code> L198-L213、<code>Qualify_Termination</code> L841-L860）、<code>product-common-settlement-func.rosetta</code>（<code>UpdateAmountForEachMatchingQuantity</code> / <code>UpdatePriceAmountForEachMatchingQuantity</code> L8-L109）、<code>ingest-fpml-confirmation-payment-func.rosetta</code>（<code>MapFxOptionPremiumListToTransferStateList</code> L412-L421）
+          </li>
+          <li>
+            <strong>検証済み実データ JSON</strong>：<code>resources/functions/business-event/exercise/exercise-cash-settled-func-input.json</code> &amp; <code>-output.json</code>、<code>exercise-partial-exercise-func-input.json</code> &amp; <code>-output.json</code>、<code>exercise-swaption-full-physical-func-input.json</code> &amp; <code>-output.json</code>、<code>resources/ingest/output/fpml-confirmation-to-trade-state/fpml-5-13-products-fx-derivatives/fx-ex09-euro-opt.json</code>、<code>fx-ex10-amer-opt.json</code>、<code>fx-ex11-non-deliverable-option.json</code>
+          </li>
+        </ul>
+      </div>
+
+      <div class="callout callout-mission">
+        <div class="callout-title">💬 講師（エージェント）への質問・次のステップ</div>
+        <p style="margin-bottom: 0;">
+          今回の内容（<code>Qualify_Exercise</code> の 3 分岐パターン、Vanilla FX Put 行使時の <code>SettlementPayout</code> 方向反転と <code>Update_ProductDirection</code> の実装ギャップ、アメリカン・オプションの一部行使における残高と新取引の整合、NDO の差金計算と <code>ContingentTransfer</code>、および権利消滅 Expiry と <code>ClosedStateEnum</code> の扱い）について疑問点や実務データのマッピング相談があれば、いつでもチャットで質問してください。<br />
+          理解が固まったら、次は <strong>Phase 4・Lesson 0013（為替オプション② アジアン・バリア・ギャップのライフサイクル：アジアンの複数回観測 <code>observations</code> と <code>averagingMethodology</code> による <code>Reset</code>、バリア到達時の Knock-out / Knock-in 状態遷移、ギャップオプションのトリガー <i>K</i><sub>2</sub> 判定とストライク <i>K</i><sub>1</sub> での権利行使）</strong> へ進みましょう。
+        </p>
+      </div>
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>

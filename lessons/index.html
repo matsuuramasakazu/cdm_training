@@ -440,26 +440,26 @@
           </div>
         </a>
 
-        <div class="lesson-card upcoming">
+        <a class="lesson-card" href="./0012-fx-vanilla-option-ndo-lifecycle.html">
           <div>
             <div class="card-header-row">
               <span class="card-num">LESSON 0012</span>
-              <span class="status-pill planned">予定</span>
+              <span class="status-pill ready">公開中</span>
             </div>
             <h3 class="card-title">為替オプション① Vanilla / NDO のライフサイクル（現物行使 vs 現金行使・Expiry）</h3>
             <p class="card-desc">
-              <code>ExerciseInstruction</code> と <code>Create_Exercise</code>
-              による現物決済オプション行使（元取引クローズ＋<code>underlier</code> からの Replacement Trade
-              生成・Putの方向反転）と、NDOの差金決済行使（<code>QuantityChange</code> + <code>Transfer</code>）・満期消滅（Expiry）を比較。
+              <code>ExerciseInstruction</code> と <code>Create_Exercise</code> / <code>Qualify_Exercise</code>
+              による現物決済オプション行使（元取引クローズ／一部行使＋Replacement FX Forward
+              生成・Put 行使時の方向反転 <code>Update_ProductDirection</code>）と、NDO の差金決済行使（<code>QuantityChange</code> + <code>ContingentTransfer</code>）・権利消滅（Expiry / <code>ClosedStateEnum</code>）を比較。
             </p>
           </div>
           <div class="card-tags">
             <code>ExerciseInstruction</code>
-            <code>Create_Exercise</code>
-            <code>Replacement Trade</code>
+            <code>Update_ProductDirection</code>
+            <code>ContingentTransfer</code>
             <code>Qualify_Exercise</code>
           </div>
-        </div>
+        </a>
 
         <div class="lesson-card upcoming">
           <div>
