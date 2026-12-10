@@ -43,8 +43,9 @@
 │   ├── 0011-ndf-nds-lifecycle.html
 │   └── 0012-fx-vanilla-option-ndo-lifecycle.html
 ├── reference/                # 常時参照用リファレンスHTML
-│   ├── rosetta-reading-guide.html  # Rune DSL (.rosetta) 読解チートシート
-│   └── glossary.html               # 為替デリバティブ・CDM 対照用語集（検索フィルタ付き）
+│   ├── rosetta-reading-guide.html           # Rune DSL (.rosetta) 読解チートシート
+│   ├── glossary.html                        # 為替デリバティブ・CDM 対照用語集（検索フィルタ付き）
+│   └── lifecycle-create-functions-guide.html # Create_* 関数 & PrimitiveInstruction 3層リファレンス
 ├── assets/                   # HTML教材用の共通スタイルシート（style.css）とスクリプト（cdm-learning.js）
 ├── learning-records/         # 学習過程の質疑応答や一次ソース検証の記録（Markdown）
 ├── MISSION.md                # 学習目標と対象スコープの定義
@@ -64,6 +65,7 @@
 | :--- | :--- | :--- | :---: |
 | **Reference** | [`reference/rosetta-reading-guide.html`](./reference/rosetta-reading-guide.html) | Rune DSL（`.rosetta`）読解チートシート | 公開中 |
 | **Reference** | [`reference/glossary.html`](./reference/glossary.html) | 為替デリバティブ・CDM 対照用語集（Glossary） | 公開中 |
+| **Reference** | [`reference/lifecycle-create-functions-guide.html`](./reference/lifecycle-create-functions-guide.html) | ライフサイクル `Create_*` 関数 & `PrimitiveInstruction` 3層リファレンス | 公開中 |
 | **Phase 1** | [`lessons/0001-cdm-top-down-overview.html`](./lessons/0001-cdm-top-down-overview.html) | 為替取引で掴むCDMの全体鳥瞰図と `.rosetta` 読解の基礎 | 公開中 |
 | **Phase 2** | [`lessons/0002-trade-tradableproduct-party.html`](./lessons/0002-trade-tradableproduct-party.html) | `Trade` / `TradableProduct` / `TradeLot` と当事者抽象化メカニズム | 公開中 |
 | **Phase 2** | [`lessons/0003-pricequantity-fx-rate-and-scoped-references.html`](./lessons/0003-pricequantity-fx-rate-and-scoped-references.html) | 為替の2通貨数量とレートを結ぶ `PriceQuantity`・`Observable`・スコープ参照 | 公開中 |

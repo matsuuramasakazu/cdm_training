@@ -44,7 +44,7 @@
       <h2>1. ライフサイクルイベント共通基盤と <code>Create_TradeState</code> の実行順序</h2>
       <p>
         Phase 3 までは「ある時点における取引の静的な断面（<code>Trade</code>・<code>TradableProduct</code>・<code>Payout</code>）」を学びました。Phase 4 では、その取引が約定から満期・解約・更改に至るまで<strong>どのように状態遷移（State Transition）するか</strong>を扱います。<br />
-        CDM のイベント設計は、<strong>「不変の取引状態（<code>before: TradeState</code>）に対して、小さなプリミティブ命令（<code>PrimitiveInstruction</code>）を合成して適用し、新しい取引状態（<code>after: TradeState</code>）を関数的に生成する」</strong>というモデルを採用しています。
+        CDM のイベント設計は、<strong>「不変の取引状態（<code>before: TradeState</code>）に対して、小さなプリミティブ命令（<code>PrimitiveInstruction</code>）を合成して適用し、新しい取引状態（<code>after: TradeState</code>）を関数的に生成する」</strong>というモデルを採用しています（全 13 プリミティブと <code>Create_*</code> 関数群の 3 層構造の早見表は <a href="../reference/lifecycle-create-functions-guide.html">Reference: ライフサイクル Create_* 関数 3 層リファレンス</a> を参照）。
       </p>
 
       <h3>1-1. トップダウン型階層と一次ソース対比ビューア（インタラクティブ）</h3>

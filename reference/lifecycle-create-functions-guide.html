@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ライフサイクル Create_* 関数 &amp; PrimitiveInstruction 3層リファレンス | CDM Reference</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="../lessons/index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="../lessons/index.html">カリキュラム一覧</a>
+        <a href="./rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="./glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Reference Document · Lifecycle Architecture Cheat Sheet</div>
+      <h1>ライフサイクル <code>Create_*</code> 関数 &amp; <code>PrimitiveInstruction</code> 3層リファレンス</h1>
+      <p class="lesson-subtitle">
+        <code>event-common-func.rosetta</code> に定義された多数の <code>Create_*</code> 関数が、<code>PrimitiveInstruction</code> の 13 属性および上位ビジネスイベントの状態遷移とどのように結びついているかを整理した早見表です。
+      </p>
+    </header>
+
+    <!-- Section 1: 3-Layer Architecture -->
+    <section>
+      <h2>1. <code>Create_*</code> 関数の 3 層アーキテクチャと <code>output</code> 型による見分け方</h2>
+      <p>
+        CDM のイベントモデルは、ビジネス上の出来事（Business Event）ごとに独立した遷移ロジックを増やすのではなく、<strong>少数の原子的な基本操作（<code>PrimitiveInstruction</code>）を合成（Composable）して表現する</strong>設計になっています。そのため <code>event-common-func.rosetta</code> の <code>Create_*</code> 関数群は、以下の <strong>3 層構造</strong> に分かれています。
+      </p>
+
+      <div class="code-header">
+        <span>ライフサイクル遷移の 3 層構造（event-common-func.rosetta / event-workflow-func.rosetta）</span>
+      </div>
+      <pre><code>[第 3 層：命令ビルダー関数]  output: PrimitiveInstruction / Instruction
+  Create_TerminationInstruction, Create_RollPrimitiveInstruction,
+  Create_ShapingInstruction, Create_PairOffInstruction, Create_CancellationPrimitiveInstruction 等
+        │
+        │  複合イベントを 13 プリミティブの組み合わせとして組み立てて渡す
+        ▼
+[第 1 層：ディスパッチャ（実行制御）]  output: BusinessEvent / TradeState (1..1)
+  Create_BusinessEvent (event-common-func.rosetta:L2110)
+    ├── split あり    ──▶ Create_Split (L887)    ──▶ 各枝ごとに Create_TradeState を呼出
+    ├── exercise あり ──▶ Create_Exercise (L498) ──▶ exerciseQuantity に Create_TradeState ＋ 新規 execution
+    └── それ以外      ──▶ Create_TradeState (L2147)（残り 11 プリミティブを固定順でパイプライン適用）
+        │
+        ▼
+[第 2 層：プリミティブ遷移関数（13 個）]  output: TradeState (1..1) または TradeState (1..*)
+  PrimitiveInstruction の全 13 属性と 1 対 1 で対応</code></pre>
+
+      <div class="callout">
+        <div class="callout-title">一次ソース読解のコツ：<code>output:</code> の型を見れば役割が一目で判別できる</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong><code>output: BusinessEvent (1..1)</code> / <code>WorkflowStep (1..1)</code></strong>：イベント・ワークフローの封筒を作る最上位ディスパッチャ（<code>Create_BusinessEvent</code>、<code>Create_WorkflowStep</code>）。</li>
+          <li><strong><code>output: TradeState (1..1)</code> / <code>TradeState (1..*)</code></strong>：<code>PrimitiveInstruction</code> の 1 属性を実行する <strong>第 2 層のプリミティブ状態遷移関数</strong>（全 13 個）。</li>
+          <li><strong><code>output: PrimitiveInstruction (1..1)</code> / <code>Instruction (1..*)</code></strong>：上位の複合ビジネスイベント用にプリミティブを組み合わせる <strong>第 3 層の命令ビルダー関数</strong>（この出力を第 1 層の <code>Create_BusinessEvent</code> に渡して状態遷移させる）。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 2: 1-to-1 Mapping Table of 13 Primitives -->
+    <section>
+      <h2>2. <code>PrimitiveInstruction</code> 全 13 属性 &harr; 第 2 層 <code>Create_*</code> 関数 1 対 1 対応表</h2>
+      <p>
+        <code>PrimitiveInstruction</code>（<code>event-common-type.rosetta:L45-L58</code>）の 13 属性は、取引数が増える <strong>1 &rarr; 多（2 種）</strong> と単一取引を更新する <strong>1 &rarr; 1（11 種）</strong> に分かれ、<code>event-common-func.rosetta</code> 内の 13 個の状態遷移関数と 1 対 1 で対応しています。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 15%;">呼出経路・適用順</th>
+            <th style="width: 16%;"><code>PrimitiveInstruction</code> 属性</th>
+            <th style="width: 24%;">対応する <code>Create_*</code> 関数<br />（<code>event-common-func.rosetta</code>）</th>
+            <th style="width: 17%;"><code>output</code> 型</th>
+            <th style="width: 28%;">状態遷移の責務と主な FX 活用場面</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>1 &rarr; 多・分岐 1</strong><br /><code>Create_BusinessEvent</code><br />（<code>L2131-L2135</code>）</td>
+            <td><code>split</code><br />（<code>SplitInstruction</code>）</td>
+            <td><code>Create_Split</code><br /><span class="cite-badge">L887</span></td>
+            <td><code>TradeState (1..*)</code></td>
+            <td>1 取引を <code>breakdown</code> の枝数へ複製し、各枝へ <code>Create_TradeState</code> を適用。Novation・Clearing・Allocation・Roll・Shaping の基盤。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 多・分岐 2</strong><br /><code>Create_BusinessEvent</code><br />（<code>L2136-L2140</code>）</td>
+            <td><code>exercise</code><br />（<code>ExerciseInstruction</code>）</td>
+            <td><code>Create_Exercise</code><br /><span class="cite-badge">L498</span></td>
+            <td><code>TradeState (1..*)</code></td>
+            <td><code>exerciseQuantity</code> を原オプションへ適用しつつ、<code>underlier</code> から Replacement Trade を生成（FX バニラでは制約あり。Lesson 0012 参照）。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 1・適用順 1</strong><br /><code>Create_TradeState</code><br />（<code>L2163-L2166</code>）</td>
+            <td><code>execution</code><br />（<code>ExecutionInstruction</code>）</td>
+            <td><code>Create_Execution</code><br /><span class="cite-badge">L441</span></td>
+            <td><code>TradeState (1..1)</code></td>
+            <td><code>before</code> なしで新規約定（<code>positionState: Executed</code>）を生成。新規 FX 約定および 2 命令構成での現物オプション行使。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 1・適用順 2</strong><br /><code>Create_TradeState</code><br />（<code>L2168-L2171</code>）</td>
+            <td><code>quantityChange</code><br />（<code>QuantityChangeInstruction</code>）</td>
+            <td><code>Create_QuantityChange</code><br /><span class="cite-badge">L964</span></td>
+            <td><code>TradeState (1..1)</code></td>
+            <td>想定元本の増額・一部解約・全解約（0 置換で <code>positionState: Closed</code>）。NDO 差金行使や権利消滅（Expiry）の数量ゼロ化にも使用。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 1・適用順 3</strong><br /><code>Create_TradeState</code><br />（<code>L2173-L2176</code>）</td>
+            <td><code>termsChange</code><br />（<code>TermsChangeInstruction</code>）</td>
+            <td><code>Create_TermsChange</code><br /><span class="cite-badge">L1021</span></td>
+            <td><code>TradeState (1..1)</code></td>
+            <td><code>product</code>・<code>ancillaryParty</code>・<code>adjustment</code> を更新。再交渉（Renegotiation）や Roll 後の新期日設定に使用。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 1・適用順 4</strong><br /><code>Create_TradeState</code><br />（<code>L2178-L2187</code>）</td>
+            <td><code>partyChange</code><br />（<code>PartyChangeInstruction</code>）</td>
+            <td><code>Create_PartyChange</code><br /><span class="cite-badge">L897</span></td>
+            <td><code>TradeState (1..1)</code></td>
+            <td><code>counterparty</code> と <code>tradeIdentifier</code> を差し替え、新取引側の <code>transferHistory</code> をクリア（<code>L956-L957</code>）。Novation・Clearing・Allocation で使用。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 1・適用順 5</strong><br /><code>Create_TradeState</code><br />（<code>L2189-L2196</code>）</td>
+            <td><code>contractFormation</code><br />（<code>ContractFormationInstruction</code>）</td>
+            <td><code>Create_ContractFormation</code><br /><span class="cite-badge">L484</span></td>
+            <td><code>TradeState (1..1)</code></td>
+            <td>ISDA 等の <code>legalAgreement</code> を紐づけ、<code>positionState</code> を <code>Formed</code> へ遷移。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 1・適用順 6</strong><br /><code>Create_TradeState</code><br />（<code>L2198-L2201</code>）</td>
+            <td><code>transfer</code><br />（<code>TransferInstruction</code>）</td>
+            <td><code>Create_Transfer</code><br /><span class="cite-badge">L651</span></td>
+            <td><code>TradeState (1..1)</code></td>
+            <td><code>transferHistory</code> に <code>TransferState</code> を追記。物理受渡（<code>ScheduledTransfer</code>）、プレミアム（<code>UnscheduledTransfer</code>）、NDO 行使（<code>ContingentTransfer</code>）。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 1・適用順 7</strong><br /><code>Create_TradeState</code><br />（<code>L2203-L2206</code>）</td>
+            <td><code>reset</code><br />（<code>ResetInstruction</code>）</td>
+            <td><code>Create_Reset</code><br /><span class="cite-badge">L623</span></td>
+            <td><code>TradeState (1..1)</code></td>
+            <td><code>trade</code> を不変のまま <code>resetHistory</code> に確定 <code>Reset</code> を追記。NDF / NDS / NDO の Fixing やアジアンの平均レート確定に使用。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 1・適用順 8</strong><br /><code>Create_TradeState</code><br />（<code>L2208-L2214</code>）</td>
+            <td><code>indexTransition</code><br />（<code>IndexTransitionInstruction</code>）</td>
+            <td><code>Create_IndexTransitionTermsChange</code><br /><span class="cite-badge">L1134</span></td>
+            <td><code>TradeState (1..1)</code></td>
+            <td>IBOR 移行等の変動金利指標とスプレッド調整を適用（金利商品向け）。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 1・適用順 9</strong><br /><code>Create_TradeState</code><br />（<code>L2216-L2219</code>）</td>
+            <td><code>observation</code><br />（<code>ObservationInstruction</code>）</td>
+            <td><code>Create_Observation</code><br /><span class="cite-badge">L1144</span></td>
+            <td><code>TradeState (1..1)</code></td>
+            <td><code>observationHistory</code> に <code>ObservationEvent</code>（<code>CreditEvent</code> / <code>CorporateAction</code> 専用）を追記。為替レート数値はここに入らない。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 1・適用順 10</strong><br /><code>Create_TradeState</code><br />（<code>L2221-L2224</code>）</td>
+            <td><code>valuation</code><br />（<code>ValuationInstruction</code>）</td>
+            <td><code>Create_Valuation</code><br /><span class="cite-badge">L1154</span></td>
+            <td><code>TradeState (1..1)</code></td>
+            <td><code>valuationHistory</code> に時価評価（MtM 等）を追記または全置換（<code>replace</code> フラグ対応）。</td>
+          </tr>
+          <tr>
+            <td><strong>1 &rarr; 1・適用順 11</strong><br /><code>Create_TradeState</code><br />（<code>L2233-L2236</code>）</td>
+            <td><code>stockSplit</code><br />（<code>StockSplitInstruction</code>）</td>
+            <td><code>Create_StockSplit</code><br /><span class="cite-badge">L381</span></td>
+            <td><code>TradeState (1..1)</code></td>
+            <td>株式分割に伴う株数・単価調整（エクイティ商品向け）。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 3: Layer 3 Instruction Builders -->
+    <section>
+      <h2>3. 第 3 層：主な命令ビルダー関数（<code>Create_*Instruction</code>）一覧</h2>
+      <p>
+        上位の複合ビジネスイベントは、新しい <code>PrimitiveInstruction</code> 属性を増やすのではなく、第 2 層のプリミティブを組み合わせて返すビルダー関数として定義されています（いずれも <code>event-common-func.rosetta</code>）。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 30%;">ビルダー関数名（行番号）</th>
+            <th style="width: 22%;"><code>output</code> 型</th>
+            <th style="width: 48%;">内部で組み立てるプリミティブ構成と用途</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>Create_TerminationInstruction</code><br /><span class="cite-badge">event-common-func.rosetta:L2080</span></td>
+            <td><code>PrimitiveInstruction (1..1)</code></td>
+            <td>対象取引の全数量を <code>0.0</code> へ置換する <code>quantityChange (Replace)</code> を生成。全解約や <code>Split</code> 時の旧取引閉鎖枝に使用。</td>
+          </tr>
+          <tr>
+            <td><code>Create_RollPrimitiveInstruction</code><br /><span class="cite-badge">event-common-func.rosetta:L1466</span></td>
+            <td><code>PrimitiveInstruction (1..1)</code></td>
+            <td><code>split</code> 2 枝（枝 1：<code>Create_TerminationInstruction</code> で旧取引閉鎖、枝 2：<code>quantityChange (Replace)</code> + <code>termsChange</code> で新期日・新レート設定）を生成。</td>
+          </tr>
+          <tr>
+            <td><code>Create_ShapingInstruction</code><br /><span class="cite-badge">event-common-func.rosetta:L1697</span></td>
+            <td><code>PrimitiveInstruction (1..1)</code></td>
+            <td><code>split</code>（旧取引閉鎖 1 枝＋分割後 <i>N</i> 枝の <code>quantityChange</code>）を生成し、決済上限を超える大口取引を同一当事者間で小口分割。</td>
+          </tr>
+          <tr>
+            <td><code>Create_PairOffInstruction</code><br /><span class="cite-badge">event-common-func.rosetta:L1656</span></td>
+            <td><code>Instruction (1..*)</code></td>
+            <td>複数取引を相殺・パッケージ化する <code>Instruction</code> 配列を生成（各取引に <code>quantityChange</code> 等を適用）。</td>
+          </tr>
+          <tr>
+            <td><code>Create_CancellationPrimitiveInstruction</code><br /><span class="cite-badge">event-common-func.rosetta:L1617</span></td>
+            <td><code>PrimitiveInstruction (1..1)</code></td>
+            <td>取引の <code>terminationDate</code> を短縮・取消する <code>termsChange</code> 命令を生成。</td>
+          </tr>
+          <tr>
+            <td><code>Create_RepricePrimitiveInstruction</code><br /><span class="cite-badge">event-common-func.rosetta:L1769</span></td>
+            <td><code>PrimitiveInstruction (1..1)</code></td>
+            <td>Repo 等の時価再設定向けに、<code>split</code>（旧取引閉鎖＋新価格の <code>quantityChange</code>）を生成。</td>
+          </tr>
+          <tr>
+            <td><code>Create_PartialDeliveryPrimitiveInstruction</code><br /><span class="cite-badge">event-common-func.rosetta:L1746</span></td>
+            <td><code>PrimitiveInstruction (1..1)</code></td>
+            <td>一部受渡に伴う <code>quantityChange</code>（減額）を生成。</td>
+          </tr>
+          <tr>
+            <td><code>Create_ContractFormationInstruction</code><br /><span class="cite-badge">event-common-func.rosetta:L473</span></td>
+            <td><code>ContractFormationInstruction (1..1)</code></td>
+            <td>締結済み <code>legalAgreement</code>（<code>agreementDate</code> 必須）を検証して <code>ContractFormationInstruction</code> を生成。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout">
+        <div class="callout-title">参考：取引外（法的契約・ワークフロー層）の <code>Create_*</code> 関数</div>
+        <p style="margin-bottom: 0;">
+          上記の取引ライフサイクル系に加え、法的契約（<code>LegalAgreement</code>）の変更には <code>Create_AgreementEvent</code>（<code>event-common-func.rosetta:L2418</code>）配下の <code>Create_AgreementTermsChange</code> / <code>Create_AgreementPartyChange</code> が、ワークフロー管理（<code>New</code> / <code>Correct</code> / <code>Cancel</code>・提案／承認／却下）には <code>Create_WorkflowStep</code> 群（<code>event-workflow-func.rosetta:L15-L223</code>）がそれぞれ独立した層として定義されています。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 4: Design Principles & Expiry Note -->
+    <section>
+      <h2>4. 設計上の重要ポイント：なぜ <code>Create_Expiry</code> が存在しないのか</h2>
+      <ul>
+        <li>
+          <strong>取引数が増えない閉鎖は <code>quantityChange</code> に集約する方針</strong>：オプションの権利行使（<code>Create_Exercise</code>）は原取引から Replacement Trade を生む（1 &rarr; 2）ため専用プリミティブを持ちますが、権利消滅（Expiry）・満期終了（Maturity）・途中解約（Termination）はいずれも「単一取引の残高を 0 にして閉鎖する（1 &rarr; 1）」操作のため、第 2 層では <code>Create_QuantityChange</code> を共通利用します。
+        </li>
+        <li>
+          <strong>現行 <code>Create_TradeState</code> の閉鎖理由ハードコードに注意</strong>：<code>Create_TradeState</code>（<code>event-common-func.rosetta:L2244-L2250</code>）は <code>positionState = Closed</code> となった際に一律 <code>closedState -&gt; state: ClosedStateEnum -&gt; Terminated</code>・<code>activityDate: empty</code> を設定します。したがって、権利消滅（<code>ClosedStateEnum -&gt; Expired</code>）や全額行使（<code>ClosedStateEnum -&gt; Exercised</code>）を正確に区別するには、第 1 層実行後の後処理（または独自拡張ビルダー／遷移関数）で <code>closedState -&gt; state</code> と <code>activityDate</code> を明示設定する設計が必要です。
+        </li>
+        <li>
+          <strong>関連レッスン</strong>：各プリミティブの適用順序と横断イベントの詳細は <a href="../lessons/0009-lifecycle-foundation-and-cross-product-events.html">Lesson 0009（ライフサイクル共通基盤）</a>、<code>Create_Exercise</code> と Expiry の FX オプション実務適用は <a href="../lessons/0012-fx-vanilla-option-ndo-lifecycle.html">Lesson 0012（為替オプション① Vanilla / NDO ライフサイクル）</a> を参照してください。
+        </li>
+      </ul>
+    </section>
+
+    <footer class="lesson-footer">
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>
