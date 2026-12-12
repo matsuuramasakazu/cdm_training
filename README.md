@@ -41,7 +41,9 @@
 │   ├── 0009-lifecycle-foundation-and-cross-product-events.html
 │   ├── 0010-fx-spot-forward-swap-lifecycle.html
 │   ├── 0011-ndf-nds-lifecycle.html
-│   └── 0012-fx-vanilla-option-ndo-lifecycle.html
+│   ├── 0012-fx-vanilla-option-ndo-lifecycle.html
+│   ├── 0013-fx-asian-barrier-gap-lifecycle.html
+│   └── 0014-synthetic-multi-forward-lifecycle.html
 ├── reference/                # 常時参照用リファレンスHTML
 │   ├── rosetta-reading-guide.html           # Rune DSL (.rosetta) 読解チートシート
 │   ├── glossary.html                        # 為替デリバティブ・CDM 対照用語集（検索フィルタ付き）
@@ -78,7 +80,8 @@
 | **Phase 4** | [`lessons/0010-fx-spot-forward-swap-lifecycle.html`](./lessons/0010-fx-spot-forward-swap-lifecycle.html) | FX Spot / Forward / Swap のライフサイクル（物理受渡・Near/Far 管理・Roll・Shaping） | 公開中 |
 | **Phase 4** | [`lessons/0011-ndf-nds-lifecycle.html`](./lessons/0011-ndf-nds-lifecycle.html) | NDF / NDS のライフサイクル（Fixing観測・Reset・差金決済・Disruption対応） | 公開中 |
 | **Phase 4** | [`lessons/0012-fx-vanilla-option-ndo-lifecycle.html`](./lessons/0012-fx-vanilla-option-ndo-lifecycle.html) | 為替オプション① Vanilla / NDO のライフサイクル（現物行使と方向反転・NDO差金行使・Expiry） | 公開中 |
-| **Phase 4** | Lesson 0013 〜 0014 | 為替個別ライフサイクルイベント詳細（為替オプション② アジアン・バリア・ギャップ／シンセティック・マルチフォワード） | 予定 |
+| **Phase 4** | [`lessons/0013-fx-asian-barrier-gap-lifecycle.html`](./lessons/0013-fx-asian-barrier-gap-lifecycle.html) | 為替オプション② アジアン・バリア・ギャップのライフサイクル（複数回観測 Reset・Knock-out / Knock-in 遷移・ギャップ K2 判定と K1 行使） | 公開中 |
+| **Phase 4** | [`lessons/0014-synthetic-multi-forward-lifecycle.html`](./lessons/0014-synthetic-multi-forward-lifecycle.html) | シンセティック・マルチフォワードのライフサイクル（3設計パターンの期日別行使・対向レッグ消滅・残高管理の比較） | 公開中 |
 | **Phase 5** | Lesson 0015 | ISDA Master Agreement / CSA・適格担保・担保プロセス | 予定 |
 
 ---

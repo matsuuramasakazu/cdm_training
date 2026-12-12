@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lesson 0013: 為替オプション② アジアン・バリア・ギャップのライフサイクル（複数回観測 Reset・Knock-out / Knock-in 遷移・ギャップ K2 判定と K1 行使）</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="./index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="./index.html">カリキュラム一覧</a>
+        <a href="./0012-fx-vanilla-option-ndo-lifecycle.html">&larr; 前のレッスン (Lesson 0012)</a>
+        <a href="./0014-synthetic-multi-forward-lifecycle.html">次のレッスン (Lesson 0014) &rarr;</a>
+        <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Phase 4 · Lesson 0013 · Asian, Barrier &amp; Gap FX Option Lifecycle Events</div>
+      <h1>為替オプション② アジアン・バリア・ギャップのライフサイクル（複数回観測 <code>Reset</code>・Knock-out / Knock-in 状態遷移・ギャップ <i>K</i><sub>2</sub> 判定と <i>K</i><sub>1</sub> 行使）</h1>
+      <p class="lesson-subtitle">
+        <a href="./0007-fx-asian-barrier-gap-options.html">Lesson 0007</a> で学んだ経路依存型・条件付き為替オプションの契約構造（<code>ObservationTerms</code>・<code>AveragingFeature</code>・<code>AveragingStrikeFeature</code>・<code>Barrier</code> / <code>TriggerEvent</code>）と、<a href="./0012-fx-vanilla-option-ndo-lifecycle.html">Lesson 0012</a> の権利行使基盤（<code>OptionExercise</code>・<code>ContingentTransfer</code>・<code>ClosedStateEnum</code>）を組み合わせ、<strong>① アジアン為替オプションの複数回観測と <code>Reset</code> / <code>averagingMethodology</code> 運用</strong>、<strong>② バリア到達時の Knock-out（終了・リベート決済）および Knock-in（<code>TermsChange</code> によるバニラ化）</strong>、<strong>③ ギャップ・オプションのトリガー <i>K</i><sub>2</sub> 判定とストライク <i>K</i><sub>1</sub> 基準の権利行使</strong>を、一次ソース（<code>event-common-type.rosetta</code>、<code>event-common-func.rosetta</code>、<code>event-qualification-func.rosetta</code>、<code>observable-event-type.rosetta</code>、<code>observable-event-func.rosetta</code>、<code>product-qualification-func.rosetta</code>）から整理します。
+      </p>
+    </header>
+
+    <div class="callout callout-mission">
+      <div class="callout-title">🎯 このレッスンの到達ゴール（Missionへの接続）</div>
+      <p style="margin-bottom: 0;">
+        ① <strong>アジアン為替オプション</strong>（アベレージ・レート <code>Out</code> およびアベレージ・ストライク <code>In</code>）における「取引外での <code>Observation</code> 蓄積 → 期間終了時の 1 件 <code>Reset</code> 一括追記」の運用規則と <code>condition AveragingMethodologyExists</code>・<code>OptionStrike</code> の <code>one-of</code> 制約および現行 <code>CalculateReset</code> のカバレッジ境界を説明でき、② <strong>バリア為替オプション</strong>で専用イベントや <code>observationHistory</code> を使わずに既存プリミティブ（<code>quantityChange</code> + <code>transfer</code> による Knock-out、<code>termsChange</code> による Knock-in 有効化）で状態遷移と商品分類の変化を設計でき、③ <strong>ギャップ・オプション</strong>で満期レート <i>S</i><sub>T</sub> とトリガー <i>K</i><sub>2</sub>・ストライク <i>K</i><sub>1</sub> の 3 パターン分岐（権利消滅 vs <i>K</i><sub>1</sub> 基準の現物／差金行使）および各商品の <code>tradeLot -&gt; priceQuantity</code> 変化を検証できるようになります。
+      </p>
+    </div>
+
+    <!-- Section 1: Lifecycle Overview & Interactive Explorer -->
+    <section>
+      <h2>1. 経路依存型・条件付き為替オプションのライフサイクル全体像</h2>
+      <p>
+        バニラ為替オプションや NDO（Lesson 0012）は、満期日（または行使日）の 1 時点のスポットレートと固定ストライク <i>K</i> を比べるだけで権利行使・権利消滅が決まります。これに対し、アジアン・バリア・ギャップの各オプションでは、<strong>「契約期間中の複数回の市場データ観測」または「閾値到達に伴う条件発動・契約消滅」</strong>という中間フェーズが加わります。
+      </p>
+      <ul>
+        <li>
+          <strong>① アジアン為替オプション（Average Rate / Average Strike）</strong>：観測期間中の複数日の為替スポットレートを市場データ <code>Observation</code> として蓄積し、期間終了時に平均値（<math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>out</mtext></msub></math> または <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math>）を 1 件の <code>Reset</code> として <code>TradeState -&gt; resetHistory</code> に記録したうえで、満期の権利行使（または権利消滅）へ進みます。
+        </li>
+        <li>
+          <strong>② バリア為替オプション（Knock-out / Knock-in / Double Barrier / KIKO）</strong>：観測期間中にスポットレートがバリア水準（<code>Trigger -&gt; level</code>）へ到達した場合、<strong>Knock-out</strong> では残高ゼロ化（<code>QuantityChangeInstruction</code>）と必要に応じたリベート支払（<code>TransferInstruction</code>）で取引を終了し、<strong>Knock-in</strong> では <code>TermsChangeInstruction</code> で <code>feature -&gt; barrier -&gt; knockIn</code> を除去して通常のバニラ・オプションへ状態遷移させます。
+        </li>
+        <li>
+          <strong>③ ギャップ・オプション（Gap Option）</strong>：満期判定時にスポットレート <i>S</i><sub>T</sub> が<strong>トリガー <i>K</i><sub>2</sub>（<code>feature -&gt; barrier -&gt; knockIn</code>）</strong>を満たした場合のみ権利が発動し、発動後の現物交換（Replacement FX Forward）または差金決済額の算出には<strong>ストライク <i>K</i><sub>1</sub>（<code>strike -&gt; strikePrice</code>）</strong>を用います。
+        </li>
+      </ul>
+
+      <h3>1-1. トップダウン型階層＆一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の各階層をクリックして、アジアン・バリア・ギャップのライフサイクルを支える <code>.rosetta</code> 一次ソースの型・制約・関数を確認してください。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="observation-reset">
+            <span class="node-level">Layer 1 · Market Data &amp; Reset</span>
+            <span class="node-name">Observation / Reset</span>
+            <span class="node-ja">複数観測の参照と平均手法の必須制約</span>
+          </button>
+          <div class="tree-arrow">↓ <code>AveragingCalculation</code> &amp; 計算関数</div>
+
+          <button class="tree-node-btn" data-node="averaging-calc">
+            <span class="node-level">Layer 2 · Averaging &amp; Reset Functions</span>
+            <span class="node-name">AveragingCalculation / Create_Reset</span>
+            <span class="node-ja">算術・幾何・加重と <code>Qualify_Reset</code></span>
+          </button>
+          <div class="tree-arrow">↓ バリア到達時の状態遷移（<code>TermsChange</code> / <code>QuantityChange</code>）</div>
+
+          <button class="tree-node-btn" data-node="terms-change">
+            <span class="node-level">Layer 3 · Barrier Activation</span>
+            <span class="node-name">TermsChangeInstruction / Create_TermsChange</span>
+            <span class="node-ja">Knock-in 有効化・平均ストライク確定</span>
+          </button>
+          <div class="tree-arrow">↓ バリア消滅（<code>Termination</code>）＆ <code>ObservationEvent</code> の境界</div>
+
+          <button class="tree-node-btn" data-node="knockout-obs-boundary">
+            <span class="node-level">Layer 4 · Knock-out &amp; History Boundary</span>
+            <span class="node-name">Qualify_Termination / ObservationEvent</span>
+            <span class="node-ja">Knock-out 終了と <code>observationHistory</code> の用途制限</span>
+          </button>
+          <div class="tree-arrow">↓ 満期の <i>K</i><sub>2</sub> 判定 → <i>K</i><sub>1</sub> 行使</div>
+
+          <button class="tree-node-btn" data-node="gap-exercise">
+            <span class="node-level">Layer 5 · Trigger Check &amp; Exercise</span>
+            <span class="node-name">Trigger / Qualify_Exercise</span>
+            <span class="node-ja"><i>K</i><sub>2</sub> 発動判定と <i>K</i><sub>1</sub> 基準の行使イベント</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">FX オプション実務の要点</button>
+          </div>
+
+          <!-- Node 1 -->
+          <div class="node-detail-card" data-node-content="observation-reset" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>observable-event-type.rosetta (L102-L107) &amp; event-common-type.rosetta (L223-L233)</span>
+              </div>
+              <pre><code><span class="cm">// 取引から独立した市場データ観測（複数取引で共有・参照されるルート型）</span>
+<span class="kw">type</span> <span class="ty">Observation</span>:
+    <span class="mt">[rootType]</span>
+    <span class="mt">[metadata key]</span>
+    observedValue <span class="ty">Price</span> (1..1)
+    observationIdentifier <span class="ty">ObservationIdentifier</span> (1..1)
+
+<span class="cm">// 取引固有の確定値（TradeState -&gt; resetHistory に追記）</span>
+<span class="kw">type</span> <span class="ty">Reset</span>:
+    <span class="mt">[metadata key]</span>
+    resetValue <span class="ty">Price</span> (1..1)
+    resetDate <span class="ty">date</span> (1..1)
+    rateRecordDate <span class="ty">date</span> (0..1)
+    observations <span class="ty">Observation</span> (1..*)
+        <span class="mt">[metadata reference]</span>
+    averagingMethodology <span class="ty">AveragingCalculation</span> (0..1)
+
+    <span class="cd">condition</span> AveragingMethodologyExists:
+        <span class="kw">if</span> observations count &gt; 1 <span class="kw">then</span> averagingMethodology exists</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>Observation</code> と <code>Reset</code> は責務が分離されています。
+              </p>
+              <ul>
+                <li><strong>取引外での <code>Observation</code> 蓄積</strong>：<code>Reset</code> は確定値 <code>resetValue (1..1)</code> と <code>resetDate (1..1)</code> が必須であり、観察途中の未確定状態を表現する属性を持ちません。そのため、日々のスポットレートは取引外の <code>Observation</code> として蓄積し、期間終了時に 1 件の <code>Reset</code> へ束ねて参照（<code>[metadata reference]</code>）します。</li>
+                <li><strong><code>condition AveragingMethodologyExists</code></strong>：NDF のように観測が 1 件（<code>observations count = 1</code>）なら <code>averagingMethodology</code> は不要ですが、アジアンのように <strong>2 件以上（<code>count &gt; 1</code>）の <code>Observation</code> を集約する場合は <code>averagingMethodology</code> の設定が必須</strong>です。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 2 -->
+          <div class="node-detail-card" data-node-content="averaging-calc" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>product-template-type.rosetta (L627-L629), base-math-type.rosetta (L114-L116), event-common-func.rosetta (L623-L633)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">AveragingCalculation</span>:
+    averagingMethod <span class="ty">AveragingCalculationMethod</span> (1..1)
+    precision <span class="ty">Rounding</span> (1..1)
+
+<span class="kw">type</span> <span class="ty">AveragingCalculationMethod</span>:
+    isWeighted <span class="ty">boolean</span> (1..1)
+    calculationMethod <span class="ty">AveragingCalculationMethodEnum</span> (1..1) <span class="cm">// Arithmetic | Geometric | Harmonic</span>
+
+<span class="kw">func</span> Create_Reset:
+    <span class="kw">inputs</span>:
+        instruction <span class="ty">ResetInstruction</span> (1..1)
+        tradeState <span class="ty">TradeState</span> (1..1)
+    <span class="kw">output</span>:
+        reset <span class="ty">TradeState</span> (1..1)
+    <span class="kw">set</span> reset: tradeState
+    <span class="kw">add</span> reset -&gt; resetHistory: instruction -&gt; reset</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>AveragingCalculation</code>（<code>product-template-type.rosetta:L627-L629</code>）は <code>averagingMethod</code> と <code>precision</code>（丸め規則 <code>Rounding</code>）がともに <code>(1..1)</code> 必須です。
+              </p>
+              <ul>
+                <li><strong><code>Create_Reset</code> は追記専用（<code>add</code>）</strong>：<code>Trade</code> を一切書き換えずに <code>resetHistory</code> へ要素を追記します。</li>
+                <li><strong><code>Qualify_Reset</code>（<code>event-qualification-func.rosetta:L659-L671</code>）</strong>：<code>after count = 1</code>、<code>before -&gt; trade = after -&gt; trade</code>、かつ <code>before -&gt; resetHistory count + 1 = after -&gt; resetHistory count</code> を認定条件としており、「1 イベント = 1 <code>Reset</code> 追記」が前提です。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 3 -->
+          <div class="node-detail-card" data-node-content="terms-change" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L180-L186) &amp; event-common-func.rosetta (L1021-L1050)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">TermsChangeInstruction</span>:
+    product <span class="ty">NonTransferableProduct</span> (0..1)
+    ancillaryParty <span class="ty">AncillaryParty</span> (0..*)
+    adjustment <span class="ty">NotionalAdjustmentEnum</span> (0..1)
+
+    <span class="cd">condition</span> AtLeastOneOf:
+        (product exists <span class="kw">or</span> ancillaryParty exists <span class="kw">or</span> adjustment exists)
+
+<span class="kw">func</span> Create_TermsChange:
+    <span class="kw">inputs</span>:
+        termsChange <span class="ty">TermsChangeInstruction</span> (1..1)
+        before <span class="ty">TradeState</span> (1..1)
+    <span class="kw">output</span>:
+        tradeState <span class="ty">TradeState</span> (1..1)
+    <span class="kw">set</span> tradeState: before
+    <span class="kw">set</span> tradeState -&gt; trade -&gt; product: newProduct</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>TermsChangeInstruction</code>（<code>Create_TradeState</code> の 3 番目に実行、<code>event-common-func.rosetta:L2173-L2176</code>）は、取引 ID や当事者を保ったまま <code>trade -&gt; product</code>（契約条件）を新しい <code>NonTransferableProduct</code> へ差し替えます。
+              </p>
+              <ul>
+                <li><strong>Knock-in 有効化への適用</strong>：ノックイン・バリアに到達したオプションから <code>OptionPayout -&gt; feature -&gt; barrier -&gt; knockIn</code> を除去した <code>product</code> を設定することで、以後は <code>Qualify_ForeignExchange_VanillaOption</code> が <code>True</code> となるバニラ・オプションへ遷移します。</li>
+                <li><strong>アベレージ・ストライク確定への適用</strong>：入口期間の平均レート確定時に <code>strike -&gt; averagingStrikeFeature</code> を <code>strike -&gt; strikePrice</code> へ置換し、<code>quantityChange</code> 等と組み合わせて対価通貨額（<code>derivedQuantity</code>）を確定する運用にも使われます。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 4 -->
+          <div class="node-detail-card" data-node-content="knockout-obs-boundary" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L216-L221) &amp; event-qualification-func.rosetta (L841-L860)</span>
+              </div>
+              <pre><code><span class="cm">// observationHistory の要素型：CreditEvent と CorporateAction の排他専用</span>
+<span class="kw">type</span> <span class="ty">ObservationEvent</span>:
+    creditEvent <span class="ty">CreditEvent</span> (0..1)
+    corporateAction <span class="ty">CorporateAction</span> (0..1)
+
+    <span class="cd">condition</span>:
+        <span class="kw">one-of</span>
+
+<span class="cm">// Knock-out（全額消滅＋任意のリベート Transfer）と整合する認定式</span>
+<span class="kw">func</span> Qualify_Termination:
+    <span class="kw">set</span> is_event:
+        businessEvent -&gt; intent is absent
+            <span class="kw">and</span> (primitiveInstruction -&gt; quantityChange only exists
+                <span class="kw">or</span> (primitiveInstruction -&gt; quantityChange, primitiveInstruction -&gt; transfer) only exists)
+            <span class="kw">and</span> (QuantityDecreasedToZero(businessEvent -&gt; instruction -&gt; before, businessEvent -&gt; after) = True)
+            <span class="kw">and</span> (businessEvent -&gt; after -&gt; state -&gt; closedState -&gt; state all = ClosedStateEnum -&gt; Terminated)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                バリア到達イベントを設計する際、<code>.rosetta</code> 一次ソース上で必ず把握しておくべき境界が 2 つあります。
+              </p>
+              <ul>
+                <li><strong><code>observationHistory</code> は為替バリアに使えない</strong>：<code>ObservationEvent</code>（<code>event-common-type.rosetta:L216-L221</code>）は <code>creditEvent</code> または <code>corporateAction</code> の <code>one-of</code> 制約を持つため、為替スポットレートによるバリア到達は格納できません。タッチレートの監査証跡には <code>Observation</code> / <code>Reset</code>（<code>resetHistory</code>）を使用します。</li>
+                <li><strong>Knock-out は <code>quantityChange(Replace, 0)</code>（＋リベート時は <code>transfer</code>）</strong>：<code>ClosedStateEnum</code>（<code>event-common-enum.rosetta:L175-L182</code>）に <code>KnockedOut</code> は存在しないため、期中消滅は <code>Terminated</code>（<code>Qualify_Termination</code> と整合）で表現します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 5 -->
+          <div class="node-detail-card" data-node-content="gap-exercise" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>observable-event-type.rosetta (L11-L29) &amp; event-qualification-func.rosetta (L198-L213)</span>
+              </div>
+              <pre><code><span class="cm">// ギャップ・オプションのトリガー K2（発動閾値）</span>
+<span class="kw">type</span> <span class="ty">Trigger</span>:
+    level <span class="ty">PriceSchedule</span> (0..2)            <span class="cm">// K2（例：155.00 JPY/USD）</span>
+    triggerType <span class="ty">TriggerTypeEnum</span> (0..1)    <span class="cm">// EqualOrGreater | EqualOrLess | ...</span>
+    triggerTimeType <span class="ty">TriggerTimeTypeEnum</span> (0..1) <span class="cm">// Closing（満期判定）| Anytime</span>
+
+<span class="cm">// トリガー発動後の権利行使認定（Lesson 0012 の 3 分岐と共通）</span>
+<span class="kw">func</span> Qualify_Exercise:
+    <span class="kw">set</span> is_event:
+        businessEvent -&gt; intent = EventIntentEnum -&gt; OptionExercise
+            <span class="kw">and</span> ((instruction count = 1 <span class="kw">and</span> (quantityChange exists <span class="kw">and</span> transfer exists))
+                <span class="kw">or</span> (instruction count = 2 <span class="kw">and</span> (quantityChange exists <span class="kw">and</span> execution exists))
+                <span class="kw">or</span> (instruction count = 1 <span class="kw">and</span> exercise exists))</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                ギャップ・オプションでは「発動の可否」と「行使時の決済基準」が役割分担されます。
+              </p>
+              <ul>
+                <li><strong>発動判定は <i>K</i><sub>2</sub></strong>：満期判定時の観測スポットレート <i>S</i><sub>T</sub> が <code>feature -&gt; barrier -&gt; knockIn[0] -&gt; trigger</code>（<i>K</i><sub>2</sub>・<code>triggerType</code>）を満たさなければ、仮に <i>S</i><sub>T</sub> &gt; <i>K</i><sub>1</sub> であっても権利消滅（<code>Expired</code>）になります。</li>
+                <li><strong>行使決済は <i>K</i><sub>1</sub></strong>：<i>K</i><sub>2</sub> を満たした場合の権利行使（<code>intent: OptionExercise</code>）では、現物行使の Replacement FX Forward 約定レートも、差金行使の差額計算基準もすべて <strong><code>strike -&gt; strikePrice</code>（<i>K</i><sub>1</sub>）</strong>を使用します。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Asian FX Option Lifecycle -->
+    <section>
+      <h2>2. アジアン為替オプションのライフサイクル：複数回観測 <code>observations</code> と <code>Reset</code></h2>
+      <p>
+        アジアン為替オプションでは、観測期間（Observation Period）を通じて複数日の為替スポットレートを観測し、その平均値から決済額やストライクを決定します。ここでは、<strong>① アベレージ・レート・オプション（<code>Out</code>：固定ストライク vs 平均決済レート）</strong>の正規フローと、<strong>② アベレージ・ストライク・オプション（<code>In</code>：平均ストライク vs 満期レート）</strong>の 2 段階フローを順に確認します。
+      </p>
+
+      <h3>2-1. 推奨設計：取引外での <code>Observation</code> 蓄積 → 期間終了時の 1 件 <code>Reset</code> 一括追記</h3>
+      <p>
+        CDM の <code>TradeState</code>（<code>event-common-type.rosetta:L198-L206</code>）と <code>Reset</code>（<code>L223-L233</code>）の一次ソース構造に基づくと、アジアン・オプションの観測期間中は、<strong>日々の観測ごとに <code>TradeState -&gt; resetHistory</code> 内の既存要素を書き換えるのではなく、以下の 2 段階で運用するのが正規の設計</strong>です。
+      </p>
+      <ol>
+        <li>
+          <strong>観測期間中（取引外で <code>Observation</code> インスタンスを蓄積）</strong>：<br />
+          各観測日（<code>observationDate</code>）の市場スポットレートは、取引から独立したルート型 <code>Observation</code>（<code>observable-event-type.rosetta:L102-L107</code>、<code>[rootType]</code>・<code>[metadata key]</code>）として生成・蓄積します。この間、オプションの <code>TradeState</code> 自体は不変です。
+        </li>
+        <li>
+          <strong>観測期間終了・リセット確定時（全観測を参照する 1 件の <code>Reset</code> を <code>resetHistory</code> へ一括追記）</strong>：<br />
+          最終観測日のレートが確定したら、全観測日分の <code>Observation</code> を <code>Reset -&gt; observations (1..*) [metadata reference]</code> に束ね、算出された平均レートを <code>resetValue (1..1)</code>、リセット日を <code>resetDate (1..1)</code> に設定します。このとき <code>observations count &gt; 1</code> となるため、<strong><code>condition AveragingMethodologyExists</code>（<code>event-common-type.rosetta:L232-L233</code>）により <code>averagingMethodology</code>（<code>AveragingCalculation</code> 型）の設定が必須</strong>になります。この <code>Reset</code> を <code>ResetInstruction</code>（<code>event-common-type.rosetta:L144-L145</code>）に載せて <code>Create_Reset</code>（<code>event-common-func.rosetta:L623-L633</code>）を実行すると、<code>Trade</code> を変更せずに <code>resetHistory</code> が 1 件増え、<code>Qualify_Reset</code>（<code>event-qualification-func.rosetta:L659-L671</code>）が <code>True</code> となります。
+        </li>
+      </ol>
+
+      <div class="callout">
+        <div class="callout-title">一次ソースが「期間終了時の一括追記」を前提としている 4 つの根拠</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>① <code>Reset</code> に未確定状態を許す構造がない</strong>：<code>Reset</code>（<code>event-common-type.rosetta:L225-L226</code>）では <code>resetValue (1..1)</code> と <code>resetDate (1..1)</code> が必須であり、平均値が未確定のまま仮登録する属性が存在しません。</li>
+          <li><strong>② <code>Create_Reset</code> と <code>Qualify_Reset</code> が追記専用</strong>：<code>Create_Reset</code>（<code>event-common-func.rosetta:L632-L633</code>）は <code>add reset -&gt; resetHistory</code> による追記のみを行い、<code>Qualify_Reset</code>（<code>event-qualification-func.rosetta:L671</code>）も <code>before -&gt; resetHistory count + 1 = after -&gt; resetHistory count</code> を判定します。</li>
+          <li><strong>③ 検証済み公式出力が期間終了時の一括追記構成</strong>：証券貸借の複数日平均リセットを行う <code>Create_AssetReset</code>（<code>observable-event-func.rosetta:L27-L44</code>）と検証済み出力 <code>create-security-lending-invoice-func-output.json:L355-L635</code> では、期間終了日（<code>2020-10-22</code>）の 1 件の <code>Reset</code> 内に 22 日分の <code>observations</code> と平均値 <code>resetValue: 29.755</code> および <code>averagingMethodology</code> を一括格納しています。</li>
+          <li><strong>④ 観察期間途中の FpML 確認書 Ingest の挙動</strong>：<code>fx-ex21-avg-rate-option-parametric-plus-rate-observation.xml:L59-L103</code> には途中経過の 5 日分の <code>&lt;rateObservation&gt;</code> が含まれますが、変換出力 <code>fx-ex21-avg-rate-option-parametric-plus-rate-observation.json:L38-L74</code> ではスケジュール定義のみが <code>observationTerms</code> に格納され、途中の観測値は <code>Trade</code> にも <code>resetHistory</code> にも記録されません。</li>
+        </ul>
+      </div>
+
+      <h3>2-2. 具体例：アベレージ・レート・オプション（<code>fx-ex20</code>）の Reset → 差金行使（Cash Exercise）</h3>
+      <p>
+        Lesson 0007 で確認した検証済み一次ソース <code>fx-ex20-avg-rate-option-parametric.json</code>（USD/MXN Average Rate Call、買手 <code>Party1</code> = <code>party2</code>、売手 <code>Party2</code> = <code>party1</code>、基準通貨元本 <code>585,539.71 USD</code>、対価通貨 <code>derivedQuantity = 5,750,000 MXN</code>、固定ストライク <i>K</i> = <code>9.82 MXN/USD</code>、観測期間 <code>2001-11-01</code>〜<code>2001-11-30</code>、受渡日 <code>2001-12-04</code>）を例に、観測終了から決済までの 2 イベントを追跡します。
+      </p>
+      <ol>
+        <li>
+          <strong>イベント①（<code>2001-11-30</code>：平均レート確定 <code>Reset</code>）</strong>：<br />
+          観測期間中の全営業日（例：22 営業日分）の Reuters BNBX <code>18:00:00 MXMC</code> スポットレート <code>Observation</code> を束ね、単純算術平均 <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>out</mtext></msub><mo>=</mo><mn>10.00</mn></math> MXN/USD を算出します。<code>averagingMethodology</code> には <code>isWeighted: false</code>、<code>calculationMethod: Arithmetic</code>、および契約上の丸め規則 <code>precision</code>（例：小数第 4 位 <code>Nearest</code>）を設定します。
+        </li>
+        <li>
+          <strong>イベント②（<code>2001-11-30</code>：差金決済行使 <code>OptionExercise</code>）</strong>：<br />
+          <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>out</mtext></msub><mo>=</mo><mn>10.00</mn><mo>&gt;</mo><mi>K</mi><mo>=</mo><mn>9.82</mn></math>（ITM）のため権利が行使されます。アベレージ・レート・オプションは通常差金決済されるため、Lesson 0012 の NDO 差金行使と同じく <strong>Replacement Trade を生成せず</strong>、<code>intent: EventIntentEnum -&gt; OptionExercise</code> の単一 <code>Instruction</code> に <code>quantityChange</code>（<code>Replace</code> で <code>0 USD</code>・<code>0 MXN</code>）と <code>transfer</code>（<code>ContingentTransfer</code>、<code>transferType: Exercise</code>、売手 <code>party1</code> &rarr; 買手 <code>party2</code>、受渡日 <code>2001-12-04</code>）を同時指定します。
+          <ul>
+            <li><strong>MXN 決済（対価通貨決済）の場合</strong>：差金決済額 = <code>585,539.71 &times; (10.00 &minus; 9.82) = 105,397.15 MXN</code></li>
+            <li><strong>USD 決済（基準通貨決済）の場合</strong>：差金決済額 = <math><mfrac><mrow><mn>585,539.71</mn><mo>&times;</mo><mo>(</mo><mn>10.00</mn><mo>&minus;</mo><mn>9.82</mn><mo>)</mo></mrow><mn>10.00</mn></mfrac><mo>=</mo><mn>10,539.71</mn><mtext>&nbsp;USD</mtext></math></li>
+            <li><strong>OTM（<math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>out</mtext></msub><mo>&le;</mo><mn>9.82</mn></math>）の場合</strong>：行使 <code>Transfer</code> は発生せず、残高 0・<code>ClosedStateEnum -&gt; Expired</code> で終了します。</li>
+          </ul>
+        </li>
+      </ol>
+
+      <div class="code-header">
+        <span>fx-ex20（USD/MXN Average Rate Call）の観測期間終了時 ResetInstruction JSON 例（AveragingMethodologyExists 適合）</span>
+      </div>
+      <pre><code>{
+  "eventDate" : <span class="st">"2001-11-30"</span>,
+  "instruction" : [ {
+    "before" : { <span class="mt">"@ref:external"</span> : <span class="st">"tradeState-fx-ex20-formed"</span> },
+    "primitiveInstruction" : {
+      "reset" : {
+        "reset" : [ {
+          "resetValue" : {
+            "value" : <span class="st">10.0000</span>,                                       <span class="cm">// 全観測日の単純算術平均 S_bar_out = 10.0000 MXN/USD</span>
+            "unit" : { "currency" : { "@data" : <span class="st">"MXN"</span> } },
+            "perUnitOf" : { "currency" : { "@data" : <span class="st">"USD"</span> } },
+            "priceType" : <span class="st">"ExchangeRate"</span>
+          },
+          "resetDate" : <span class="st">"2001-11-30"</span>,
+          "observations" : [                                        <span class="cm">// 取引外で蓄積された日次 Observation 群を参照（count &gt; 1）</span>
+            { <span class="mt">"@ref:external"</span> : <span class="st">"obs-usdmxn-2001-11-01"</span> },
+            { <span class="mt">"@ref:external"</span> : <span class="st">"obs-usdmxn-2001-11-02"</span> },
+            <span class="cm">/* ... 中間の全観測日 Observation 参照 ... */</span>
+            { <span class="mt">"@ref:external"</span> : <span class="st">"obs-usdmxn-2001-11-30"</span> }
+          ],
+          "averagingMethodology" : {                                <span class="cm">// ★ condition AveragingMethodologyExists により必須</span>
+            "averagingMethod" : {
+              "isWeighted" : <span class="kw">false</span>,                                 <span class="cm">// fx-ex22 のような金曜 weight=3 なら true</span>
+              "calculationMethod" : <span class="st">"Arithmetic"</span>                    <span class="cm">// Arithmetic | Geometric | Harmonic</span>
+            },
+            "precision" : {                                         <span class="cm">// ★ AveragingCalculation -&gt; precision (1..1) 必須</span>
+              "roundingDirection" : <span class="st">"Nearest"</span>,
+              "precision" : <span class="st">4</span>
+            }
+          }
+        } ]
+      }
+    }
+  } ]
+}</code></pre>
+
+      <h3>2-3. アベレージ・ストライク・オプション（<code>In</code>）の 2 段階ライフサイクルと <code>OptionStrike</code> 制約</h3>
+      <p>
+        <strong>アベレージ・ストライク・オプション（Average Strike / <code>In</code>）</strong>では、約定時点でストライク価格が未確定（<code>OptionPayout -&gt; strike -&gt; averagingStrikeFeature</code> を設定し、<code>strike -&gt; strikePrice</code> および <code>tradeLot -&gt; priceQuantity -&gt; price -&gt; derivedQuantity</code> は <code>absent</code>）であるため、ライフサイクルは次の 2 段階に分かれます。
+      </p>
+      <ol>
+        <li>
+          <strong>Stage 1（入口観測期間の終了 ＝ ストライク <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math> の確定）</strong>：<br />
+          まず、入口期間の全観測を参照する 1 件の <code>Reset</code>（<code>resetValue</code> = <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math>、<code>averagingMethodology</code> 付き）を <code>ResetInstruction</code> で <code>resetHistory</code> に記録します。<br />
+          続いて、確定した <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math> を以後の契約条件に固定反映させたい場合（例：現物決済オプションで満期前に固定ストライク・バニラとしてポジション管理する場合）は、<code>TermsChangeInstruction</code>（<code>event-common-type.rosetta:L180-L186</code>）により <strong><code>strike -&gt; averagingStrikeFeature</code> を除去（<code>absent</code>）し、同時に <code>strike -&gt; strikePrice</code> に <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math> を設定した新しい <code>NonTransferableProduct</code></strong> へ差し替えます。ここで <code>averagingStrikeFeature</code> と <code>strikePrice</code> の両方を残すと、<strong><code>OptionStrike</code> の <code>condition: one-of</code>（<code>product-template-type.rosetta:L692-L693</code>）に違反</strong>する点に注意してください（対価通貨額 <code>derivedQuantity</code> も併せて確定する場合は <code>quantityChange</code> を同一命令内で併用できます。一方、契約条件を書き換えず <code>Trade</code> 不変のまま <code>resetHistory</code> の <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math> を参照して満期精算する運用も、<code>Trade</code> 不変性原則に沿った選択肢です）。
+        </li>
+        <li>
+          <strong>Stage 2（満期日 <i>T</i> ＝ 満期スポット <i>S</i><sub>T</sub> との比較と権利行使／消滅）</strong>：<br />
+          満期スポットレート <i>S</i><sub>T</sub>（必要に応じ 2 件目の <code>Reset</code> として <code>resetHistory</code> に追記）と確定済みストライク <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math> を比較し、ITM であれば Lesson 0012 のフロー（現物決済なら 2 命令 <code>quantityChange</code> + <code>execution</code> で <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math> レートの Replacement FX Forward を生成、差金決済なら 1 命令 <code>quantityChange</code> + <code>ContingentTransfer</code>）、OTM であれば <code>ClosedStateEnum -&gt; Expired</code> で終了します。
+        </li>
+      </ol>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">⚠️ 一次ソース確認：現行 CDM の Reset 計算・平均算出関数の実装カバレッジ</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong><code>CalculateReset</code>（<code>event-common-func.rosetta:L579-L621</code>）は <code>OptionPayout</code> 未対応</strong>：分岐実装されているのは <code>PerformancePayout</code> と <code>InterestRatePayout</code> のみ（<code>L594-L603, L609-L621</code>）であり、FX アジアン・オプション（<code>OptionPayout</code>）の自動リセット計算は未実装です。</li>
+          <li><strong><code>ResolveObservationAverage</code>（<code>observable-event-func.rosetta:L46-L61</code>）は単純算術平均のみ</strong>：<code>observations -&gt; observedValue -&gt; value sum / observations count</code>（<code>L57</code>）の単純算術平均のみ実装されており、<code>fx-ex22</code> のような加重平均（<code>ObservationDate -&gt; weight</code>：月〜木 <code>1</code>・金曜 <code>3</code>）や幾何平均（<code>AveragingCalculationMethodEnum -&gt; Geometric</code>）は未対応です。</li>
+          <li><strong><code>Create_AssetReset</code>（<code>observable-event-func.rosetta:L27-L44</code>）の必須属性省略</strong>：<code>L43-L44</code> では <code>averagingMethodology -&gt; averagingMethod -&gt; calculationMethod: Arithmetic</code> のみ代入しており、<code>AveragingCalculationMethod -&gt; isWeighted (1..1)</code> と <code>AveragingCalculation -&gt; precision (1..1)</code> を埋めていません（検証済み JSON <code>create-security-lending-invoice-func-output.json:L630-L634</code> も同様）。厳密なスキーマ検証を通すには、外部実装・アダプター（<code>ResolveReset</code> / <code>ResolveObservation</code>）で <code>isWeighted</code> と <code>precision</code> まで補完したうえで <code>Create_Reset</code> / <code>Create_BusinessEvent</code> に渡します。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 3: Barrier FX Option Lifecycle -->
+    <section>
+      <h2>3. バリア為替オプションのライフサイクル：Knock-out / Knock-in 状態遷移と Rebate</h2>
+      <p>
+        バリア為替オプション（Lesson 0007 の <code>fx-ex12</code> Up-and-In・<code>fx-ex13</code> Double Knock-out、および KIKO）では、観測期間中に市場為替レートがバリア水準に到達（Touch / Breach）した時点で、オプションの存続状態が切り替わります。まず現行 CDM 一次ソースの設計境界を押さえたうえで、<strong>Knock-out</strong> と <strong>Knock-in</strong> の推奨表現を整理します。
+      </p>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">⚠️ 一次ソース確認：バリア専用プリミティブ・認定関数の不在と <code>observationHistory</code> の型制限</div>
+        <p style="margin-bottom: 0.6rem;">
+          一次ソースの <code>PrimitiveInstruction</code>（<code>event-common-type.rosetta:L45-L58</code>）、<code>EventIntentEnum</code>（<code>event-common-enum.rosetta:L27-L50</code>）、<code>ClosedStateEnum</code>（<code>event-common-enum.rosetta:L175-L182</code>）、および <code>event-qualification-func.rosetta</code> の全 35 関数を確認すると、<strong>バリア到達（Knock-out / Knock-in）専用のプリミティブ命令、意図列挙値、閉鎖理由列挙値、イベント認定関数（<code>Qualify_KnockOut</code> 等）は現行バージョンでは定義されていません</strong>。
+        </p>
+        <p style="margin-bottom: 0;">
+          また、<code>TradeState -&gt; observationHistory</code>（<code>event-common-type.rosetta:L205</code>）の要素型 <code>ObservationEvent</code>（<code>L216-L221</code>）は <strong><code>creditEvent</code> と <code>corporateAction</code> の <code>one-of</code> 専用</strong>です。したがって、<strong>為替スポットレートがバリアに到達した事実を <code>observationHistory</code> に記録することは型制約上できません</strong>。バリア到達時のレート証跡を残す場合は、数値市場データを扱う <code>Observation</code>（<code>observable-event-type.rosetta:L102-L107</code>）および <code>Reset</code>（<code>resetHistory</code>）を使用します。
+        </p>
+      </div>
+
+      <h3>3-1. Knock-out 到達時の推奨設計：残高ゼロ化による取引終了（＋リベート <code>Transfer</code>）</h3>
+      <p>
+        Lesson 0007 の <code>fx-ex13</code>（USD/JPY Double Knock-out Call、基準通貨元本 <code>23,798,191.34 USD</code>、対価通貨 <code>2,500,000,000 JPY</code>、ストライク <code>105.05 JPY/USD</code>、下限 <code>102.00 EqualOrLess</code>・上限 <code>115.00 EqualOrGreater</code>、連続監視 <code>Anytime</code>、観測期間 <code>2002-01-03</code>〜<code>2002-03-04</code>）において、期間中の <code>2002-02-10</code> に市場レートが <code>115.00 JPY/USD</code> へ到達しノックアウトされた場合を考えます。
+      </p>
+      <ol>
+        <li>
+          <strong>バリア到達の判定と監査証跡（任意・推奨）</strong>：<br />
+          契約上のバリア判定代理人（<code>Trade -&gt; partyRole</code> に <code>PartyRoleEnum -&gt; BarrierDeterminationAgent</code>、<code>base-staticdata-party-enum.rosetta:L67</code>、<code>Trade -&gt; condition BarrierDerterminationAgent</code> <code>event-common-type.rosetta:L406-L408</code> で最大 1 者）が確認した到達レート <code>115.00 JPY/USD</code>（時刻・情報ソース付き）を <code>Observation</code> として記録し、必要に応じて <code>ResetInstruction</code>（<code>Create_Reset</code>）で <code>resetHistory</code> へ紐づけます（あるいは終了イベントと同一 <code>PrimitiveInstruction</code> 内の <code>reset</code> へ含めることも可能ですが、<code>Qualify_Termination</code> を満たすには独立した事前 <code>Reset</code> イベントとするか、終了命令を <code>quantityChange</code>［＋リベート時 <code>transfer</code>］に限定します）。
+        </li>
+        <li>
+          <strong>オプション契約の終了（<code>QuantityChangeInstruction</code> による残高 0 化と閉鎖）</strong>：<br />
+          <code>businessEvent -&gt; intent</code> は空（<code>absent</code>）とし、<code>primitiveInstruction -&gt; quantityChange</code> に <code>direction: Replace</code>・数量 <code>0 USD</code>（対価通貨 <code>derivedQuantity</code> も <code>0 JPY</code>）を指定します。<code>Create_QuantityChange</code>（<code>event-common-func.rosetta:L1018-L1019</code>）が <code>positionState: Closed</code> を設定し、<code>Create_TradeState</code>（<code>L2244-L2250</code>）が <code>closedState -&gt; state: ClosedStateEnum -&gt; Terminated</code> を設定するため（<code>activityDate: 2002-02-10</code> を補完）、<strong><code>Qualify_Termination</code>（<code>event-qualification-func.rosetta:L841-L860</code>）が <code>True</code></strong> となります。
+        </li>
+        <li>
+          <strong>リベート支払（<code>TriggerEvent -&gt; featurePayment</code>）が約定されている場合</strong>：<br />
+          ノックアウト時に売手から買手へ補償金（Rebate、例：<code>50,000 USD</code>）が支払われる契約では、同一 <code>Instruction</code> の <code>primitiveInstruction</code> に <code>quantityChange</code> と並べて <strong><code>transfer</code>（<code>TransferInstruction</code>）</strong> を指定します。<code>Qualify_Termination</code>（<code>event-qualification-func.rosetta:L857-L858</code>）は <code>(primitiveInstruction -&gt; quantityChange, primitiveInstruction -&gt; transfer) only exists</code> も認定対象としており、<code>transfer</code> 側には <code>UnscheduledTransfer</code>（<code>transferType: Termination</code>、<code>product-common-settlement-enum.rosetta:L31</code>）または条件発動支払として <code>ContingentTransfer</code> を設定します（<code>FeaturePayment -&gt; paymentDate</code> に応じ、即時払＝At Hit か満期払＝At Maturity の受渡日を <code>settlementDate</code> に設定）。
+        </li>
+      </ol>
+
+      <div class="code-header">
+        <span>fx-ex13（USD/JPY Double Knock-out @ 115.00 到達・リベート 50,000 USD 付き）の Knock-out 終了イベント JSON 例</span>
+      </div>
+      <pre><code>{
+  "eventDate" : <span class="st">"2002-02-10"</span>,                                      <span class="cm">// バリア到達（Knock-out 確定）日</span>
+  "effectiveDate" : <span class="st">"2002-02-10"</span>,
+  <span class="cm">// intent は空（Qualify_Termination [event-qualification-func.rosetta:L856] が intent is absent を要求）</span>
+  "instruction" : [ {
+    "before" : { <span class="mt">"@ref:external"</span> : <span class="st">"tradeState-fx-ex13-formed"</span> },
+    "primitiveInstruction" : {
+      "quantityChange" : {
+        "change" : [ {
+          "price" : [ {
+            "derivedQuantity" : { "value" : <span class="st">0</span>, "unit" : { "currency" : { "@data" : <span class="st">"JPY"</span> } } }
+          } ],
+          "quantity" : { "value" : <span class="st">0</span>, "unit" : { "currency" : { "@data" : <span class="st">"USD"</span> } } }
+        } ],
+        "direction" : <span class="st">"Replace"</span>                                     <span class="cm">// 残高を 0 に置換 → positionState: Closed / Terminated</span>
+      },
+      "transfer" : {                                                <span class="cm">// リベート（FeaturePayment）がある場合のみ併用</span>
+        "transferState" : [ {
+          "transfer" : {
+            "@type" : <span class="st">"cdm.event.common.UnscheduledTransfer"</span>,
+            "quantity" : { "value" : <span class="st">50000</span>, "unit" : { "currency" : { "@data" : <span class="st">"USD"</span> } } },
+            "asset" : { "@type" : <span class="st">"cdm.base.staticdata.asset.common.Cash"</span>, "assetType" : <span class="st">"Cash"</span>,
+              "identifier" : [ { "identifier" : { "@data" : <span class="st">"USD"</span> }, "identifierType" : <span class="st">"CurrencyCode"</span> } ] },
+            "settlementDate" : { "adjustedDate" : { "@data" : <span class="st">"2002-02-12"</span> } }, <span class="cm">// At Hit (T+2) または At Maturity</span>
+            "payerReceiver" : {
+              "payerPartyReference" : { <span class="mt">"@ref:external"</span> : <span class="st">"party2"</span> },   <span class="cm">// 売手 → 買手へリベート支払</span>
+              "receiverPartyReference" : { <span class="mt">"@ref:external"</span> : <span class="st">"party1"</span> }
+            },
+            "transferType" : <span class="st">"Termination"</span>
+          },
+          "transferStatus" : <span class="st">"Instructed"</span>
+        } ]
+      }
+    }
+  } ]
+}</code></pre>
+
+      <h3>3-2. Knock-in 到達時の推奨設計：<code>TermsChangeInstruction</code> によるバリア除去とバニラ化</h3>
+      <p>
+        次に、Lesson 0007 の <code>fx-ex12</code>（EUR/USD Up-and-In EUR Call、ストライク <code>0.9000 USD/EUR</code>、ノックイン・トリガー <code>0.8975 USD/EUR EqualOrGreater</code>）が期間中に <code>0.8975 USD/EUR</code> へ到達して<strong>有効化（Knock-in）</strong>された場合を考えます。
+      </p>
+      <ol>
+        <li>
+          <strong>到達レートの監査証跡（任意・推奨）</strong>：バリア到達時点の <code>Observation</code>（<code>0.8975 USD/EUR</code>）を <code>ResetInstruction</code>（<code>Create_Reset</code>）で <code>resetHistory</code> へ記録します。
+        </li>
+        <li>
+          <strong><code>TermsChangeInstruction</code> による <code>feature -&gt; barrier -&gt; knockIn</code> の除去</strong>：<br />
+          一度ノックイン条件が成就すると、このオプションは以後「ノックイン条件のない通常のバニラ FX オプション」として存続します。したがって、<code>TermsChangeInstruction</code>（<code>event-common-type.rosetta:L180-L186</code>）の <code>product</code> に <strong><code>OptionPayout -&gt; feature -&gt; barrier</code>（KIKO で <code>knockOut</code> が残る場合は <code>knockIn</code> のみ）を除去した <code>NonTransferableProduct</code></strong> を設定し、<code>Create_TermsChange</code>（<code>event-common-func.rosetta:L1021-L1050</code>）を適用します。取引 ID（<code>tradeIdentifier</code>）、想定元本（<code>tradeLot -&gt; priceQuantity</code>）、ストライク、満期日、当事者はすべてそのまま維持されます。
+        </li>
+        <li>
+          <strong>商品分類（Product Qualification）の変化と満期処理への合流</strong>：<br />
+          一次ソースの <code>Qualify_ForeignExchange_VanillaOption</code>（<code>product-qualification-func.rosetta:L1754-L1769</code>）は、<code>optionPayout -&gt; feature is absent or optionPayout -&gt; feature -&gt; averagingFeature only exists</code>（<code>L1767-L1768</code>）を条件にしています。そのため、ノックイン前は <code>feature -&gt; barrier</code> の存在により <code>False</code> だったものが、<code>TermsChange</code> で <code>barrier</code> を除去した瞬間に <strong><code>Qualify_ForeignExchange_VanillaOption = True</code></strong> へ遷移し、満期時は Lesson 0012 と同一のバニラ・オプション行使（<code>OptionExercise</code>）または権利消滅（<code>Expired</code>）フローへ合流できます。
+        </li>
+        <li>
+          <strong>未到達のまま満期を迎えた場合（Knock-in Never Triggered）</strong>：<br />
+          観測期間終了まで一度もノックイン・バリアに到達しなかった場合、仮に満期レート <i>S</i><sub>T</sub> がストライク <i>K</i> を上回っていても権利は有効化されていないため、<strong>権利行使は不可</strong>となり、<code>quantityChange(Replace, 0)</code> ＋ <code>ClosedStateEnum -&gt; Expired</code>（未到達リベートがある契約では満期リベート <code>Transfer</code> を併用）で終了します。
+        </li>
+      </ol>
+
+      <div class="callout">
+        <div class="callout-title">補足：<code>TermsChange</code> と <code>Qualify_Renegotiation</code>、および Double Barrier / KIKO の分岐</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong><code>Qualify_Renegotiation</code>（<code>event-qualification-func.rosetta:L573-L590</code>）との関係</strong>：<code>TermsChangeInstruction</code> を単独実行（<code>intent is absent</code> または <code>ContractTermsAmendment</code>）すると、現行 CDM では <code>Qualify_Renegotiation</code> が <code>True</code> を返します。金融実務上は「合意改定（Renegotiation）」ではなく「約定済み条件の発動（Knock-in）」ですが、専用イベント型が未定義である現行仕様下では <code>TermsChange</code> による条件遷移＋事前 <code>Reset</code>（到達レート記録）の組み合わせで監査証跡を明確化します。</li>
+          <li><strong>Double Knock-out と KIKO の遷移</strong>：Double Knock-out（<code>fx-ex13</code>）は <code>knockOut[0]</code>（下限）または <code>knockOut[1]</code>（上限）のどちらか一方に一度到達した時点で即座に Knock-out 終了します。KIKO（<code>knockIn</code> と <code>knockOut</code> を両方持つバリア）で先に <code>knockIn</code> に到達した場合は <code>TermsChange</code> で <code>knockIn</code> のみ除去して <code>knockOut</code> を残存させ、その後 <code>knockOut</code> に到達すれば Knock-out 終了、未到達のまま満期を迎えれば通常の権利行使判定へ進みます。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 4: Gap FX Option Lifecycle -->
+    <section>
+      <h2>4. ギャップ・オプションのライフサイクル：トリガー <i>K</i><sub>2</sub> 判定とストライク <i>K</i><sub>1</sub> 行使</h2>
+      <p>
+        Lesson 0007 で導出した <strong>USD/JPY Gap Call Option</strong>（基準通貨元本 <code>10,000,000 USD</code>、買手 <code>Party1</code>・売手 <code>Party2</code>、<strong>ストライク <i>K</i><sub>1</sub> = <code>150.00 JPY/USD</code></strong>［<code>strike -&gt; strikePrice</code>、<code>derivedQuantity = 1,500,000,000 JPY</code>］、<strong>満期トリガー <i>K</i><sub>2</sub> = <code>155.00 JPY/USD</code></strong>［<code>feature -&gt; barrier -&gt; knockIn[0] -&gt; trigger -&gt; level[0]</code>、<code>triggerType: EqualOrGreater</code>、<code>triggerTimeType: Closing</code>、<code>triggerDates: ["2026-12-17"]</code>］、満期 <code>2026-12-17</code>、受渡 <code>2026-12-21</code>）を題材に、満期日における 3 つの分岐と CDM イベント構成を確認します。
+      </p>
+
+      <h3>4-1. 満期日 <i>T</i>（<code>2026-12-17</code>）のスポットレート <i>S</i><sub>T</sub> による 3 パターン分岐</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 20%;">シナリオ（<i>S</i><sub>T</sub> の領域）</th>
+            <th style="width: 24%;">トリガー <i>K</i><sub>2</sub>（<code>155.00</code>）判定と経済結果</th>
+            <th style="width: 28%;">決済額・交換条件（<i>K</i><sub>1</sub> = <code>150.00</code> 基準）</th>
+            <th style="width: 28%;">CDM ライフサイクルイベント構成</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>① <i>S</i><sub>T</sub> &lt; <i>K</i><sub>1</sub> &lt; <i>K</i><sub>2</sub></strong><br />例：<i>S</i><sub>T</sub> = <code>148.00</code></td>
+            <td>トリガー不成立・OTM。<br />権利消滅（Expiry）。</td>
+            <td>交換・差金支払なし（<code>0</code>）。</td>
+            <td>必要に応じ満期レートを <code>Reset</code> で記録後、<code>quantityChange(Replace, 0)</code> ＋ <code>ClosedStateEnum -&gt; Expired</code>（<code>activityDate: 2026-12-17</code>）。</td>
+          </tr>
+          <tr>
+            <td><strong>② <i>K</i><sub>1</sub> &lt; <i>S</i><sub>T</sub> &lt; <i>K</i><sub>2</sub></strong><br />（ギャップ領域）<br />例：<i>S</i><sub>T</sub> = <code>153.00</code></td>
+            <td>バニラなら ITM（<code>153 &gt; 150</code>）だが、<strong>トリガー条件 <i>S</i><sub>T</sub> &ge; <i>K</i><sub>2</sub>（<code>155.00</code>）を満たさず Knock-in 不成立</strong>。権利消滅（Expiry）。</td>
+            <td>交換・差金支払なし（<code>0</code>）。</td>
+            <td>① と同じく権利行使不可。<code>quantityChange(Replace, 0)</code> ＋ <code>ClosedStateEnum -&gt; Expired</code>（<code>intent: OptionExercise</code> は使用しない）。</td>
+          </tr>
+          <tr>
+            <td><strong>③ <i>S</i><sub>T</sub> &ge; <i>K</i><sub>2</sub></strong><br />（トリガー発動）<br />例：<i>S</i><sub>T</sub> = <code>156.00</code></td>
+            <td><code>156.00 &ge; 155.00</code> でトリガー <i>K</i><sub>2</sub> が発動し、権利行使（Exercise）が成立。</td>
+            <td>
+              <strong><i>K</i><sub>2</sub> ではなく <i>K</i><sub>1</sub> = <code>150.00</code> を使用</strong>：<br />
+              ・<strong>現物決済</strong>：<code>10M USD</code> vs <code>1,500M JPY</code>（@ <code>150.00</code>）の FX Forward。<br />
+              ・<strong>差金決済</strong>：<code>10M &times; (156.00 &minus; 150.00) = 60,000,000 JPY</code>（USD 決済なら <code>60M / 156.00 = 384,615.38 USD</code>）。
+            </td>
+            <td>
+              ① 満期 <i>S</i><sub>T</sub> = <code>156.00</code> を <code>Reset</code> で記録。<br />
+              ② <code>intent: OptionExercise</code> で行使：<br />
+              ・現物：2 命令（<code>quantityChange(0)</code> + <code>execution</code>［<i>K</i><sub>1</sub> = <code>150.00</code>］）<br />
+              ・差金：1 命令（<code>quantityChange(0)</code> + <code>ContingentTransfer [Exercise]</code>）
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>4-2. 現物決済ギャップ・オプション行使時の Replacement FX Forward と不連続ジャンプ</h3>
+      <p>
+        シナリオ③（<i>S</i><sub>T</sub> = <code>156.00 &ge; 155.00</code>）で現物決済の権利行使を行う場合、Lesson 0012 で学んだ <strong><code>Qualify_Exercise</code> の第 2 分岐（2 命令構成：<code>quantityChange</code> + <code>execution</code>、<code>event-qualification-func.rosetta:L210-L211</code>）</strong>を用います。ここで設計レビュー時に最も注意すべき点は、生成される Replacement FX Forward（<code>SettlementPayout</code>）の約定レートおよび <code>tradeLot -&gt; priceQuantity</code> に入れる数値です。
+      </p>
+      <ul>
+        <li>
+          <strong>約定レート（<code>price[0]</code>）はトリガー <i>K</i><sub>2</sub>（<code>155.00</code>）ではなく、ストライク <i>K</i><sub>1</sub>（<code>150.00 JPY/USD</code>）</strong>：ギャップ・オプションの経済価値（<i>S</i><sub>T</sub> = <code>155.00</code> 到達時点で即座に <code>5.00 JPY/USD</code> = <code>50,000,000 JPY</code> 分のイン・ザ・マネー価値へジャンプする特性）は、<i>K</i><sub>1</sub> で原資産を交換できることによって実現されます。
+        </li>
+        <li>
+          <strong>2 通貨数量</strong>：基準通貨 <code>10,000,000 USD</code> と対価通貨 <code>1,500,000,000 JPY</code>（<code>10M &times; 150.00</code>）をそのまま引き継ぎます（Call オプション行使のため、<code>SettlementPayout -&gt; payerReceiver</code> は売手 <code>Party2 &rarr;</code> 買手 <code>Party1</code> へ基準通貨 <code>USD</code> 引渡、<code>valueDate: 2026-12-21</code>、および <code>Trade -&gt; condition SettlementPayout</code> <code>event-common-type.rosetta:L310-L314</code> に従い <code>partyRole</code> に <code>Buyer</code> / <code>Seller</code> を設定）。
+        </li>
+      </ul>
+
+      <div class="callout">
+        <div class="callout-title">補足：逆ギャップ（Negative Gap：Call で <i>K</i><sub>2</sub> &lt; <i>K</i><sub>1</sub>）における負のペイオフと支払方向</div>
+        <p style="margin-bottom: 0;">
+          実務上のギャップ・オプションには、Call でありながら <i>K</i><sub>2</sub> &lt; <i>K</i><sub>1</sub>（例：<i>K</i><sub>1</sub> = <code>155.00</code>、<i>K</i><sub>2</sub> = <code>150.00</code>）と設定され、<i>S</i><sub>T</sub> &ge; <i>K</i><sub>2</sub> で自動行使（負のペイオフ <i>S</i><sub>T</sub> &minus; <i>K</i><sub>1</sub> &lt; 0 を買手が支払う義務を伴う設計）となるケースがあります。たとえば <i>S</i><sub>T</sub> = <code>152.00</code> のとき、ペイオフは <code>152.00 &minus; 155.00 = &minus;3.00 JPY/USD</code>（<code>&minus;30,000,000 JPY</code>）となります。CDM の <code>TransferBase -&gt; quantity -&gt; value</code>（<code>event-common-type.rosetta:L271-L274</code>）では金額を正の値（<code>30,000,000 JPY</code>）とし、<strong><code>payerReceiver</code> を通常の売手 &rarr; 買手から「買手 &rarr; 売手」へ反転する</strong>ことで逆方向のキャッシュフローを表現します（一方、買手に放棄権がある任意行使型であれば <i>S</i><sub>T</sub> &lt; <i>K</i><sub>1</sub> では権利放棄＝<code>Expired</code> となります）。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 5: Cross-Product TradeState & PriceQuantity Matrix -->
+    <section>
+      <h2>5. 3 商品横断：ライフサイクル各時点の <code>TradeState</code> と <code>tradeLot -&gt; priceQuantity</code> 変化一覧</h2>
+      <p>
+        データマッピングおよびレビューの実務では、<code>product</code> の変化だけでなく、対になる <strong><code>tradeLot -&gt; priceQuantity</code>・<code>resetHistory</code>・<code>transferHistory</code>・<code>state</code></strong> が各イベントでどう推移するかを通しで検証する必要があります。以下の比較表で 5 パターンを整理しましょう。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 17%;">商品・イベント経路</th>
+            <th style="width: 19%;">約定成立後（Formed）</th>
+            <th style="width: 32%;">中間イベント（観測終了 / バリア到達）</th>
+            <th style="width: 32%;">最終イベント（行使 / 消滅）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>① アベレージ・レート</strong><br />（<code>Out</code>、<code>fx-ex20</code>）</td>
+            <td>
+              <code>strikePrice</code> = <i>K</i><br />
+              <code>quantity</code> = 基準通貨<br />
+              <code>derivedQuantity</code> = 確定済
+            </td>
+            <td>
+              <strong><code>Reset</code></strong>（<code>Qualify_Reset</code>）：<br />
+              <code>Trade</code>・<code>priceQuantity</code> 不変。<code>resetHistory</code> に全観測参照＋<code>averagingMethodology</code> 付きの <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>out</mtext></msub></math> を 1 件追記。
+            </td>
+            <td>
+              ・ITM：<code>OptionExercise</code>（1 命令 <code>quantityChange(0)</code> + <code>ContingentTransfer [Exercise]</code>）、<code>Closed / Exercised</code>。<br />
+              ・OTM：<code>quantityChange(0)</code>、<code>Closed / Expired</code>。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>② アベレージ・ストライク</strong><br />（<code>In</code>）</td>
+            <td>
+              <code>averagingStrikeFeature</code> あり<br />
+              <code>strikePrice</code> = <code>absent</code><br />
+              <code>derivedQuantity</code> = <code>absent</code>
+            </td>
+            <td>
+              <strong><code>Reset</code></strong>（<math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math> 確定）<br />
+              ＋任意で <strong><code>TermsChange</code></strong>（<code>averagingStrikeFeature</code> を外し <code>strikePrice</code> = <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math> へ置換、<code>one-of</code> 維持）＆ <code>derivedQuantity</code> 確定。
+            </td>
+            <td>
+              満期 <i>S</i><sub>T</sub> と <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math> を比較。<br />
+              ・ITM：現物（2 命令、新 FX Forward は <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math> レート）または差金行使。<br />
+              ・OTM：<code>Closed / Expired</code>。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>③ バリア：Knock-out</strong><br />（<code>fx-ex13</code>）</td>
+            <td>
+              <code>feature -&gt; barrier -&gt; knockOut</code> あり<br />
+              <code>priceQuantity</code> = 2 通貨確定
+            </td>
+            <td>
+              （任意）到達レートを <code>Reset</code> で <code>resetHistory</code> に記録。<br />
+              ※<code>observationHistory</code> は使わない。
+            </td>
+            <td>
+              <strong>Knock-out 終了</strong>（<code>Qualify_Termination</code>）：<br />
+              <code>intent: absent</code>、<code>quantityChange(Replace, 0)</code>（リベート有なら <code>transfer</code> 併用）、<code>Closed / Terminated</code>。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>④ バリア：Knock-in</strong><br />（<code>fx-ex12</code>）</td>
+            <td>
+              <code>feature -&gt; barrier -&gt; knockIn</code> あり<br />
+              <code>Qualify_VanillaOption = False</code>
+            </td>
+            <td>
+              （任意）到達レートを <code>Reset</code> 記録後、<strong><code>TermsChange</code></strong> で <code>knockIn</code> を除去。<br />
+              <code>priceQuantity</code> 不変、<code>Qualify_VanillaOption = True</code> へ変化。
+            </td>
+            <td>
+              ・到達済：通常のバニラ行使（<code>OptionExercise</code>）または <code>Expired</code>。<br />
+              ・未到達：満期時 <i>S</i><sub>T</sub> &gt; <i>K</i> でも <code>quantityChange(0)</code>・<code>Closed / Expired</code>。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>⑤ ギャップ・オプション</strong><br />（<i>K</i><sub>1</sub> vs <i>K</i><sub>2</sub>）</td>
+            <td>
+              <code>strikePrice</code> = <i>K</i><sub>1</sub><br />
+              <code>barrier -&gt; knockIn</code> = <i>K</i><sub>2</sub><br />
+              <code>derivedQuantity</code> = <i>N</i> &times; <i>K</i><sub>1</sub>
+            </td>
+            <td>
+              満期判定日（<code>triggerDates</code>）に <i>S</i><sub>T</sub> を観測（任意で <code>Reset</code> 記録）。
+            </td>
+            <td>
+              ・<i>S</i><sub>T</sub> &ge; <i>K</i><sub>2</sub>：<code>OptionExercise</code>（<strong><i>K</i><sub>1</sub> 基準</strong>で Replacement FX Forward または差金 <code>ContingentTransfer</code>）。<br />
+              ・<i>S</i><sub>T</sub> &lt; <i>K</i><sub>2</sub>：<code>Closed / Expired</code>（<i>K</i><sub>1</sub> &lt; <i>S</i><sub>T</sub> &lt; <i>K</i><sub>2</sub> でも消滅）。
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 6: Interactive Mapping Exercise -->
+    <section>
+      <h2>6. 実践演習①：実務シナリオ ↔ CDM イベント構成マッピング演習</h2>
+      <p>
+        以下の 5 つの実務シナリオについて、一次ソースの型・制約・関数仕様に適合する正規の CDM ライフサイクル設計を選択し、「検証」ボタンで確認してください。
+      </p>
+
+      <div class="mapping-container">
+        <!-- Mapping 1 -->
+        <div class="mapping-item"
+          data-answer="観測期間中は取引外の Observation として各日のスポットレートを蓄積し、最終観測日に全観測参照と averagingMethodology（isWeighted: true, calculationMethod: Arithmetic, precision）を備えた 1 件の Reset を ResetInstruction で resetHistory に一括追記する"
+          data-explanation="<code>Reset</code>（<code>event-common-type.rosetta:L223-L233</code>）は <code>resetValue (1..1)</code>・<code>resetDate (1..1)</code> が必須であり、複数観測（<code>observations count &gt; 1</code>）では <code>condition AveragingMethodologyExists</code> により <code>averagingMethodology</code>（<code>AveragingCalculation</code>：<code>isWeighted</code>・<code>calculationMethod</code>・<code>precision</code> が必須）が要求されます。金曜 <code>weight = 3</code> の加重平均は標準の <code>ResolveObservationAverage</code>（<code>observable-event-func.rosetta:L46-L61</code>）が未対応のため、外部計算後に <code>isWeighted: true</code> を設定した 1 件の <code>Reset</code> を <code>Create_Reset</code> で追記します。">
+          <div class="mapping-prompt">
+            演習 1：月〜木 <code>weight = 1</code>・金曜 <code>weight = 3</code> の加重平均を用いる USD/MXN アベレージ・レート・オプション（<code>fx-ex22</code> 相当）について、観測期間中から最終観測日までの正規の <code>Reset</code> 運用は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="観測日ごとに ResetInstruction を発行し、resetHistory[0] の observations 配列へ 1 日ずつ要素を上書き追記していく">観測日ごとに ResetInstruction を発行し、resetHistory[0] の observations 配列へ 1 日ずつ要素を上書き追記していく</option>
+              <option value="観測期間中は取引外の Observation として各日のスポットレートを蓄積し、最終観測日に全観測参照と averagingMethodology（isWeighted: true, calculationMethod: Arithmetic, precision）を備えた 1 件の Reset を ResetInstruction で resetHistory に一括追記する">観測期間中は取引外の Observation として各日のスポットレートを蓄積し、最終観測日に全観測参照と averagingMethodology（isWeighted: true, calculationMethod: Arithmetic, precision）を備えた 1 件の Reset を ResetInstruction で resetHistory に一括追記する</option>
+              <option value="CalculateReset に OptionPayout を直接渡せば CDM 標準関数が自動で金曜 weight = 3 の加重平均を計算して resetHistory に格納する">CalculateReset に OptionPayout を直接渡せば CDM 標準関数が自動で金曜 weight = 3 の加重平均を計算して resetHistory に格納する</option>
+              <option value="各日の為替スポットレートは ObservationEvent として TradeState -> observationHistory に毎日追記し、averagingMethodology は省略する">各日の為替スポットレートは ObservationEvent として TradeState -&gt; observationHistory に毎日追記し、averagingMethodology は省略する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 2 -->
+        <div class="mapping-item"
+          data-answer="入口期間の平均値を 1 件の Reset として resetHistory に記録した上で、契約条件へ固定反映する場合は TermsChangeInstruction で strike -> averagingStrikeFeature を除去しつつ strike -> strikePrice に確定平均値を設定し（OptionStrike の one-of 制約を維持）、derivedQuantity を確定する"
+          data-explanation="<code>OptionStrike</code>（<code>product-template-type.rosetta:L684-L693</code>）は <code>condition: one-of</code> を持つため、<code>averagingStrikeFeature</code> と <code>strikePrice</code> を同時に設定することはできません。入口観測の終了時に <code>Reset</code> で監査証跡を残したあと、<code>TermsChange</code> で固定ストライク化する際は必ず <code>averagingStrikeFeature</code> を除去して <code>strikePrice</code> へ置き換えます。">
+          <div class="mapping-prompt">
+            演習 2：アベレージ・ストライク・オプション（約定時は <code>OptionPayout -&gt; strike -&gt; averagingStrikeFeature</code> 設定・<code>derivedQuantity</code> 未確定）の入口観測期間が終了し、平均ストライク <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub><mo>=</mo><mn>152.40</mn></math> JPY/USD が確定した際の正規の処理は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="TermsChangeInstruction で既存の strike -> averagingStrikeFeature を残したまま、同じ OptionStrike 内の strike -> strikePrice にも 152.40 を追加する">TermsChangeInstruction で既存の strike -&gt; averagingStrikeFeature を残したまま、同じ OptionStrike 内の strike -&gt; strikePrice にも 152.40 を追加する</option>
+              <option value="入口期間の平均値を 1 件の Reset として resetHistory に記録した上で、契約条件へ固定反映する場合は TermsChangeInstruction で strike -> averagingStrikeFeature を除去しつつ strike -> strikePrice に確定平均値を設定し（OptionStrike の one-of 制約を維持）、derivedQuantity を確定する">入口期間の平均値を 1 件の Reset として resetHistory に記録した上で、契約条件へ固定反映する場合は TermsChangeInstruction で strike -&gt; averagingStrikeFeature を除去しつつ strike -> strikePrice に確定平均値を設定し（OptionStrike の one-of 制約を維持）、derivedQuantity を確定する</option>
+              <option value="入口観測終了時点で intent: OptionExercise を発行し、満期前に Replacement FX Forward を先行生成する">入口観測終了時点で intent: OptionExercise を発行し、満期前に Replacement FX Forward を先行生成する</option>
+              <option value="OptionPayout -> feature -> averagingFeature に 152.40 を追加して averagingStrikeFeature と併用する">OptionPayout -&gt; feature -&gt; averagingFeature に 152.40 を追加して averagingStrikeFeature と併用する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 3 -->
+        <div class="mapping-item"
+          data-answer="到達レートを任意で Reset 記録した上で、intent は空（absent）の単一命令に quantityChange(Replace, 0) とリベート支払の transfer（UnscheduledTransfer [Termination] 等、売手 -> 買手）を併用し、positionState: Closed / closedState: Terminated として終了する"
+          data-explanation="現行 CDM には専用の Knock-out 命令や <code>ClosedStateEnum -&gt; KnockedOut</code> がなく、また <code>observationHistory</code> は <code>CreditEvent</code> / <code>CorporateAction</code> 専用（<code>event-common-type.rosetta:L216-L221</code>）です。<code>intent is absent</code> で <code>quantityChange(Replace, 0)</code> とリベート <code>transfer</code> を組み合わせることで、<code>Qualify_Termination</code>（<code>event-qualification-func.rosetta:L841-L860</code>）に適合する終了イベントを構成できます。">
+          <div class="mapping-prompt">
+            演習 3：USD/JPY Double Knock-out Option（<code>fx-ex13</code>、下限 <code>102.00</code>・上限 <code>115.00</code>、ノックアウト時リベート <code>50,000 USD</code> 付き）において、期中にスポットレートが <code>115.00 JPY/USD</code> に到達した際の正規の CDM イベント構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="ObservationInstruction でバリア到達イベントを TradeState -> observationHistory に追加し、ClosedStateEnum -> KnockedOut を設定する">ObservationInstruction でバリア到達イベントを TradeState -&gt; observationHistory に追加し、ClosedStateEnum -&gt; KnockedOut を設定する</option>
+              <option value="intent: OptionExercise で 1 命令（quantityChange(0) + ContingentTransfer [Exercise]）を実行し、Exercised として閉鎖する">intent: OptionExercise で 1 命令（quantityChange(0) + ContingentTransfer [Exercise]）を実行し、Exercised として閉鎖する</option>
+              <option value="到達レートを任意で Reset 記録した上で、intent は空（absent）の単一命令に quantityChange(Replace, 0) とリベート支払の transfer（UnscheduledTransfer [Termination] 等、売手 -> 買手）を併用し、positionState: Closed / closedState: Terminated として終了する">到達レートを任意で Reset 記録した上で、intent は空（absent）の単一命令に quantityChange(Replace, 0) とリベート支払の transfer（UnscheduledTransfer [Termination] 等、売手 -&gt; 買手）を併用し、positionState: Closed / closedState: Terminated として終了する</option>
+              <option value="TermsChangeInstruction で上限バリア 115.00 のみ除去し、下限バリア 102.00 のシングル・ノックアウトとして継続する">TermsChangeInstruction で上限バリア 115.00 のみ除去し、下限バリア 102.00 のシングル・ノックアウトとして継続する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 4 -->
+        <div class="mapping-item"
+          data-answer="到達レート 0.8975 USD/EUR を任意で Reset 記録した上で、TermsChangeInstruction により OptionPayout -> feature -> barrier を除去した NonTransferableProduct へ更新し、元の取引 ID・数量・ストライクを維持したままバニラ・オプション（Qualify_ForeignExchange_VanillaOption = True）へ遷移させる"
+          data-explanation="ノックイン到達は権利行使ではなく「休眠状態のオプションが有効なバニラ・オプションになる」遷移です。<code>TermsChangeInstruction</code>（<code>event-common-type.rosetta:L180-L186</code>）と <code>Create_TermsChange</code>（<code>event-common-func.rosetta:L1021-L1050</code>）で <code>feature -&gt; barrier</code> を除去すると、<code>Qualify_ForeignExchange_VanillaOption</code>（<code>product-qualification-func.rosetta:L1754-L1769</code>）が <code>True</code> になり、満期時の行使フローへそのまま接続できます。">
+          <div class="mapping-prompt">
+            演習 4：EUR/USD Up-and-In EUR Call（<code>fx-ex12</code>、ストライク <code>0.9000</code>、ノックイン・トリガー <code>0.8975 USD/EUR</code>）が観測期間中に <code>0.8975 USD/EUR</code> に到達して有効化（Knock-in）された際の正規の CDM 遷移は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="到達レート 0.8975 USD/EUR を任意で Reset 記録した上で、TermsChangeInstruction により OptionPayout -> feature -> barrier を除去した NonTransferableProduct へ更新し、元の取引 ID・数量・ストライクを維持したままバニラ・オプション（Qualify_ForeignExchange_VanillaOption = True）へ遷移させる">到達レート 0.8975 USD/EUR を任意で Reset 記録した上で、TermsChangeInstruction により OptionPayout -&gt; feature -&gt; barrier を除去した NonTransferableProduct へ更新し、元の取引 ID・数量・ストライクを維持したままバニラ・オプション（Qualify_ForeignExchange_VanillaOption = True）へ遷移させる</option>
+              <option value="到達時点で直ちに intent: OptionExercise を発行し、0.9000 USD/EUR の Replacement FX Forward を生成して原オプションを閉鎖する">到達時点で直ちに intent: OptionExercise を発行し、0.9000 USD/EUR の Replacement FX Forward を生成して原オプションを閉鎖する</option>
+              <option value="SplitInstruction で原取引を 2 つに分割し、一方を Terminated に閉鎖してもう一方の counterparties を入れ替える">SplitInstruction で原取引を 2 つに分割し、一方を Terminated に閉鎖してもう一方の counterparties を入れ替える</option>
+              <option value="TradeState -> state -> positionState を Executed から Settled へ変更するだけで、OptionPayout -> feature -> barrier は変更しない">TradeState -&gt; state -&gt; positionState を Executed から Settled へ変更するだけで、OptionPayout -&gt; feature -&gt; barrier は変更しない</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 5 -->
+        <div class="mapping-item"
+          data-answer="S_T = 153.00 は発動トリガー K2（155.00）未満のため権利消滅（quantityChange(Replace, 0) ＋ ClosedStateEnum -> Expired）となり、S_T = 156.00 は K2 到達により権利行使（intent: OptionExercise）され、ストライク K1 = 150.00 JPY/USD 基準（10M USD vs 1,500M JPY、差金なら 60M JPY）で決済される"
+          data-explanation="ギャップ・オプションでは、発動可否の判定にはトリガー <i>K</i><sub>2</sub>（<code>feature -&gt; barrier -&gt; knockIn -&gt; trigger -&gt; level</code> = <code>155.00</code>）を用い、発動後の決済基準（Replacement FX Forward のレートまたは差金算出）にはストライク <i>K</i><sub>1</sub>（<code>strike -&gt; strikePrice</code> = <code>150.00</code>）を用います。したがって <code>153.00</code>（<i>K</i><sub>1</sub> &lt; <i>S</i><sub>T</sub> &lt; <i>K</i><sub>2</sub>）は権利消滅、<code>156.00</code>（<i>S</i><sub>T</sub> &ge; <i>K</i><sub>2</sub>）は <i>K</i><sub>1</sub> = <code>150.00</code> 基準での権利行使となります。">
+          <div class="mapping-prompt">
+            演習 5：USD/JPY Gap Call Option（元本 <code>10,000,000 USD</code>、ストライク <i>K</i><sub>1</sub> = <code>150.00 JPY/USD</code>、満期トリガー <i>K</i><sub>2</sub> = <code>155.00 JPY/USD</code>）において、満期スポットレートが ① <i>S</i><sub>T</sub> = <code>153.00</code> の場合と ② <i>S</i><sub>T</sub> = <code>156.00</code> の場合の正規の結果は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="S_T = 153.00 は K1（150.00）を上回るため差金 30M JPY で行使され、S_T = 156.00 は K2（155.00）基準の差金 10M JPY で行使される">S_T = 153.00 は K1（150.00）を上回るため差金 30M JPY で行使され、S_T = 156.00 は K2（155.00）基準の差金 10M JPY で行使される</option>
+              <option value="S_T = 153.00 は発動トリガー K2（155.00）未満のため権利消滅（quantityChange(Replace, 0) ＋ ClosedStateEnum -> Expired）となり、S_T = 156.00 は K2 到達により権利行使（intent: OptionExercise）され、ストライク K1 = 150.00 JPY/USD 基準（10M USD vs 1,500M JPY、差金なら 60M JPY）で決済される">S_T = 153.00 は発動トリガー K2（155.00）未満のため権利消滅（quantityChange(Replace, 0) ＋ ClosedStateEnum -&gt; Expired）となり、S_T = 156.00 は K2 到達により権利行使（intent: OptionExercise）され、ストライク K1 = 150.00 JPY/USD 基準（10M USD vs 1,500M JPY、差金なら 60M JPY）で決済される</option>
+              <option value="S_T = 153.00 も S_T = 156.00 も K2 基準で判定・決済するため、156.00 のときは 155.00 JPY/USD の Replacement FX Forward（10M USD vs 1,550M JPY）を生成する">S_T = 153.00 も S_T = 156.00 も K2 基準で判定・決済するため、156.00 のときは 155.00 JPY/USD の Replacement FX Forward（10M USD vs 1,550M JPY）を生成する</option>
+              <option value="S_T = 153.00 では買手から売手へ 20M JPY の差金支払が発生し、S_T = 156.00 ではノックアウトにより取引が自動消滅する">S_T = 153.00 では買手から売手へ 20M JPY の差金支払が発生し、S_T = 156.00 ではノックアウトにより取引が自動消滅する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 7: Retrieval Practice Quiz -->
+    <section>
+      <h2>7. 実践演習②：記憶定着4択クイズ（Retrieval Practice）</h2>
+      <p>
+        本文を見ずに、一次ソースの型制約・関数仕様・状態遷移ルールを記憶から引き出して回答してください（選択肢をクリックすると即座にフィードバックが表示されます）。
+      </p>
+
+      <div class="quiz-container">
+        <!-- Q1: Correct = index 1 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>Reset</code>（<code>event-common-type.rosetta:L223-L233</code>）は <code>resetValue (1..1)</code> と <code>resetDate (1..1)</code> が必須であり、<code>Create_Reset</code>（<code>event-common-func.rosetta:L623-L633</code>）も追記専用です。観測期間中は取引外の <code>Observation</code> を蓄積し、終了時に全観測を参照しつつ <code>condition AveragingMethodologyExists</code>（<code>observations count &gt; 1</code>）に従い <code>averagingMethodology</code> を設定した 1 件の <code>Reset</code> を一括追記します。">
+          <div class="quiz-q-title">
+            Q1. アジアン為替オプションの観測期間中から終了時における <code>Observation</code> と <code>Reset</code> の運用および制約として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">毎日の観測ごとに既存のリセット要素へ追記して上書き更新する</button>
+            <button class="quiz-option-btn">取引外で観測を蓄積し終了時に平均手法付きで一件一括追記する</button>
+            <button class="quiz-option-btn">観測値が複数あっても平均手法の属性は常に省略でき任意項目だ</button>
+            <button class="quiz-option-btn">観察中は値が空の仮リセットを登録し満期時に契約を書き換える</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q2: Correct = index 3 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="現行 <code>CalculateReset</code>（<code>event-common-func.rosetta:L579-L621</code>）は <code>PerformancePayout</code> と <code>InterestRatePayout</code> のみ分岐実装されており <code>OptionPayout</code> は未対応です。また <code>ResolveObservationAverage</code>（<code>observable-event-func.rosetta:L46-L61</code>）は単純算術平均のみで加重平均・幾何平均は未実装のため、外部実装・アダプターでの算出と <code>Create_Reset</code> の組み合わせが必要です。">
+          <div class="quiz-q-title">
+            Q2. 現行 CDM の <code>CalculateReset</code> および <code>ResolveObservationAverage</code> の実装カバレッジに関する記述として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">標準計算関数は為替オプション対応済で加重平均と幾何平均も可</button>
+            <button class="quiz-option-btn">算術平均関数は重み属性を自動読込し金曜三倍の加重平均を算出</button>
+            <button class="quiz-option-btn">リセット計算は全ペイアウト対応済で平均計算の精度も自動補完</button>
+            <button class="quiz-option-btn">標準計算は金利と株式のみで加重平均や幾何平均は外部拡張要だ</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q3: Correct = index 0 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>OptionStrike</code>（<code>product-template-type.rosetta:L684-L693</code>）には <code>condition: one-of</code> が定義されているため、アベレージ・ストライクの確定値 <math><msub><mover><mi>S</mi><mo>&macr;</mo></mover><mtext>in</mtext></msub></math> を <code>TermsChange</code> で <code>strike -&gt; strikePrice</code> へ設定する際は、既存の <code>strike -&gt; averagingStrikeFeature</code> を必ず除去する必要があります。">
+          <div class="quiz-q-title">
+            Q3. アベレージ・ストライク・オプションの入口観測終了後に、確定平均値を <code>TermsChange</code> で固定ストライク化する際の一次ソース制約として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">平均ストライク確定後に固定価格へ置換する際は平均条件を外す</button>
+            <button class="quiz-option-btn">平均ストライク確定後は平均条件と固定価格を両方残し併記する</button>
+            <button class="quiz-option-btn">平均ストライクは約定時に固定価格が確定するため条件変更不要</button>
+            <button class="quiz-option-btn">平均ストライク確定時は必ず分割命令で新規取引へ即座に切替だ</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q4: Correct = index 2 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>TradeState -&gt; observationHistory</code>（<code>event-common-type.rosetta:L205</code>）の要素型 <code>ObservationEvent</code>（<code>L216-L221</code>）は <code>creditEvent</code> と <code>corporateAction</code> の <code>one-of</code> 制約を持つため、為替スポットレートによるバリア到達の数値観測は格納できません。">
+          <div class="quiz-q-title">
+            Q4. FX バリア・オプションのバリア到達レートを <code>TradeState -&gt; observationHistory</code> に記録できない一次ソース上の理由として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">観測履歴は為替バリア専用であり信用事由や株式事由は格納不可</button>
+            <button class="quiz-option-btn">観測履歴は数値レートも格納可能でバリア到達の認定関数もある</button>
+            <button class="quiz-option-btn">観測履歴は信用事由と会社事由の択一専用で為替数値は格納不可</button>
+            <button class="quiz-option-btn">観測履歴は評価履歴の別名であり時価とデルタ値のみを保持する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q5: Correct = index 1 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="現行 CDM にはバリア専用命令がないため、Knock-out は <code>intent is absent</code> で <code>quantityChange(Replace, 0)</code>（リベート有なら <code>transfer</code> 併用）により <code>Closed / Terminated</code>（<code>Qualify_Termination</code> 適合）とし、Knock-in は <code>TermsChangeInstruction</code> で <code>feature -&gt; barrier -&gt; knockIn</code> を除去してバニラ・オプションへ遷移させます。">
+          <div class="quiz-q-title">
+            Q5. 現行 CDM におけるバリア到達時の Knock-out（消滅）と Knock-in（有効化）の推奨状態遷移の対比として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">消滅は条件変更で継続させ有効化は数量零で取引を閉鎖終了する</button>
+            <button class="quiz-option-btn">消滅は数量零と必要に応じ移動で終了し有効化は条件変更で除去</button>
+            <button class="quiz-option-btn">消滅も有効化も専用のノック命令があり認定関数も標準定義済だ</button>
+            <button class="quiz-option-btn">有効化時は常に代替先渡を新規生成し原オプションは即座に閉鎖</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q6: Correct = index 3 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="ギャップ・オプション（Call、<i>K</i><sub>1</sub> &lt; <i>K</i><sub>2</sub>）では、満期スポット <i>S</i><sub>T</sub> が発動水準（トリガー <i>K</i><sub>2</sub>）未満なら <i>S</i><sub>T</sub> &gt; <i>K</i><sub>1</sub> であっても権利消滅（<code>Expired</code>）となり、<i>S</i><sub>T</sub> &ge; <i>K</i><sub>2</sub> で発動したときは基準水準（ストライク <i>K</i><sub>1</sub>）を用いて Replacement FX Forward のレートまたは差金決済額を算出します。">
+          <div class="quiz-q-title">
+            Q6. ギャップ・コール・オプション（ストライク <i>K</i><sub>1</sub> &lt; トリガー <i>K</i><sub>2</sub>）の満期日における発動判定と決済計算の関係として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">満期値が両水準の中間なら権利を行使し発動水準で差金決済する</button>
+            <button class="quiz-option-btn">満期値が発動水準を超えると発動水準を約定値とした先渡を作る</button>
+            <button class="quiz-option-btn">満期値が基準水準を超えれば発動水準未満でも自動で権利行使だ</button>
+            <button class="quiz-option-btn">満期値が発動水準以上なら権利を行使し基準水準で決済額を算出</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer: Primary Source Recommendation & Agent Reminder -->
+    <footer class="lesson-footer">
+      <div class="callout">
+        <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>Reset・Observation・TermsChange・ClosedState の型定義</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-common-type.rosetta</code>（<code>PrimitiveInstruction</code> L45-L58、<code>ResetInstruction</code> L144-L145、<code>TermsChangeInstruction</code> L180-L186、<code>TradeState</code> L198-L206、<code>ObservationEvent</code> L216-L221、<code>Reset</code> &amp; <code>condition AveragingMethodologyExists</code> L223-L233、<code>Trade -&gt; condition BarrierDerterminationAgent</code> L406-L408、<code>ClosedState</code> L780-L785）、<code>observable-event-type.rosetta</code>（<code>Trigger</code> L11-L21、<code>TriggerEvent</code> L23-L29、<code>FeaturePayment</code> L85-L100、<code>Observation</code> / <code>ObservationIdentifier</code> / <code>ResolveObservation</code> L102-L125）
+          </li>
+          <li>
+            <strong>平均計算・オプション特徴・列挙型</strong>：<code>product-template-type.rosetta</code>（<code>AveragingFeature</code> L620-L625、<code>AveragingCalculation</code> L627-L629、<code>AveragingStrikeFeature</code> L631-L633、<code>Barrier</code> L635-L637、<code>OptionFeature</code> L661-L666、<code>OptionStrike</code> &amp; <code>one-of</code> L684-L693）、<code>base-math-type.rosetta</code>（<code>AveragingCalculationMethod</code> L114-L116）、<code>base-math-enum.rosetta</code>（<code>AveragingCalculationMethodEnum</code> L8-L11）、<code>observable-event-enum.rosetta</code>（<code>TriggerTypeEnum</code> / <code>TriggerTimeTypeEnum</code> L15-L24）、<code>event-common-enum.rosetta</code>（<code>EventIntentEnum</code> L27-L50、<code>ClosedStateEnum</code> L175-L182）、<code>product-common-settlement-enum.rosetta</code>（<code>UnscheduledTransferEnum</code> / <code>ContingentTransferEnum</code> L21-L37）
+          </li>
+          <li>
+            <strong>状態遷移・平均算出・Qualification 関数</strong>：<code>event-common-func.rosetta</code>（<code>CalculateReset</code> L579-L621、<code>Create_Reset</code> L623-L633、<code>Create_TermsChange</code> L1021-L1050、<code>Create_Observation</code> L1144-L1152、<code>Create_TradeState</code> L2147-L2250）、<code>observable-event-func.rosetta</code>（<code>Create_AssetReset</code> L27-L44、<code>ResolveObservationAverage</code> L46-L61）、<code>event-qualification-func.rosetta</code>（<code>Qualify_Exercise</code> L198-L213、<code>Qualify_Renegotiation</code> L573-L590、<code>Qualify_Reset</code> L659-L671、<code>Qualify_Termination</code> L841-L860）、<code>product-qualification-func.rosetta</code>（<code>Qualify_ForeignExchange_VanillaOption</code> L1754-L1769）
+          </li>
+          <li>
+            <strong>検証済み実データ JSON</strong>：<code>resources/ingest/output/fpml-confirmation-to-trade-state/fpml-5-13-products-fx-derivatives/fx-ex20-avg-rate-option-parametric.json</code>、<code>fx-ex21-avg-rate-option-parametric-plus-rate-observation.json</code>、<code>resources/functions/sec-lending/create-security-lending-invoice-func-output.json</code>（L355-L635：複数 <code>observations</code> + <code>averagingMethodology</code> の実装例）
+          </li>
+        </ul>
+      </div>
+
+      <div class="callout callout-mission">
+        <div class="callout-title">💬 講師（エージェント）への質問・次のステップ</div>
+        <p style="margin-bottom: 0;">
+          今回の内容（アジアン・オプションの取引外 <code>Observation</code> 蓄積と <code>Reset</code> 一括追記、<code>AveragingMethodologyExists</code> や加重平均・<code>OptionPayout</code> 計算の拡張点、Knock-out / Knock-in の状態遷移と <code>observationHistory</code> の型制限、ギャップ・オプションの <i>K</i><sub>2</sub> 判定 vs <i>K</i><sub>1</sub> 行使）について疑問点や実務データの設計相談があれば、いつでもチャットで質問してください。<br />
+          理解が固まったら、次は <strong>Phase 4・Lesson 0014（シンセティック・マルチフォワードのライフサイクル：複数 <code>OptionPayout</code> / <code>CalculationSchedule</code> / <code>packageReference</code> の各設計パターンにおける期日別一部行使、同一期日 Call/Put ペアの一方行使と対向レッグの権利消滅 Expiry、残高・決済管理の比較）</strong> へ進みましょう。
+        </p>
+      </div>
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>

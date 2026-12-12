@@ -4,8 +4,268 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ライフサイクル Create_* 関数 &amp; PrimitiveInstruction 3層リファレンス | CDM Reference</title>
+  <title>ライフサイクル Create_* 関数 &amp; PrimitiveInstruction 構造リファレンス | CDM Reference</title>
   <link rel="stylesheet" href="../assets/style.css" />
+  <style>
+    .arch-diagram {
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: var(--bg-card);
+      margin: 1.25rem 0 1.75rem;
+      overflow: hidden;
+    }
+
+    .arch-diagram-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      background: #14181d;
+      color: #d8dee9;
+      padding: 0.6rem 1.1rem;
+      font-size: 0.82rem;
+    }
+
+    .arch-diagram-title {
+      font-family: var(--font-mono);
+      font-weight: 600;
+    }
+
+    .arch-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      font-size: 0.78rem;
+      color: #c2cad4;
+    }
+
+    .arch-legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .arch-line-sample {
+      display: inline-block;
+      width: 26px;
+      height: 0;
+    }
+
+    .arch-line-sample.data {
+      border-top: 2px dashed #e2b96f;
+    }
+
+    .arch-line-sample.call {
+      border-top: 2px solid #79c0ff;
+    }
+
+    .arch-diagram-body {
+      padding: 1.25rem 1.35rem 1.4rem;
+    }
+
+    .arch-phase {
+      border-radius: 8px;
+      padding: 1rem 1.1rem 1.1rem;
+    }
+
+    .arch-phase-build {
+      background: var(--bg-subtle);
+      border: 1.5px dashed var(--border-strong);
+    }
+
+    .arch-phase-exec {
+      background: var(--bg-accent-soft);
+      border: 1.5px solid var(--accent-primary);
+    }
+
+    .arch-phase-label {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      padding: 0.18rem 0.6rem;
+      border-radius: 4px;
+      margin-bottom: 0.8rem;
+    }
+
+    .arch-phase-build .arch-phase-label {
+      background: var(--bg-card);
+      color: var(--text-main);
+      border: 1px solid var(--border-strong);
+    }
+
+    .arch-phase-exec .arch-phase-label {
+      background: var(--accent-primary);
+      color: #ffffff;
+    }
+
+    .arch-diagram-header code,
+    .arch-phase-exec .arch-phase-label code {
+      background: rgba(255, 255, 255, 0.16);
+      color: inherit;
+    }
+
+    .arch-split-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.9rem;
+    }
+
+    .arch-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 0.85rem 1rem;
+      font-size: 0.88rem;
+    }
+
+    .arch-card-optional {
+      border-style: dashed;
+      border-color: var(--accent-secondary);
+      background: #f8fbfd;
+    }
+
+    .arch-card-dispatcher {
+      border: 1.5px solid var(--accent-primary);
+    }
+
+    .arch-card-title {
+      font-weight: 700;
+      color: var(--accent-primary);
+      margin-bottom: 0.35rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 0.4rem;
+    }
+
+    .arch-output-pill {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 600;
+      background: var(--bg-subtle);
+      color: var(--text-main);
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      padding: 0.08rem 0.55rem;
+    }
+
+    .arch-card p {
+      margin: 0.3rem 0 0;
+      font-size: 0.85rem;
+      color: var(--text-main);
+      line-height: 1.55;
+    }
+
+    .arch-note {
+      color: var(--text-muted);
+      font-size: 0.81rem;
+      margin-top: 0.4rem;
+    }
+
+    .arch-branches {
+      margin: 0.55rem 0 0;
+      padding-left: 1.15rem;
+      font-size: 0.84rem;
+      line-height: 1.6;
+    }
+
+    .arch-branches li + li {
+      margin-top: 0.25rem;
+    }
+
+    .arch-connector {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin: 0.35rem 0;
+    }
+
+    .arch-connector-stem {
+      height: 14px;
+      width: 0;
+    }
+
+    .arch-connector-data .arch-connector-stem {
+      border-left: 2px dashed var(--accent-gold);
+    }
+
+    .arch-connector-call .arch-connector-stem {
+      border-left: 2px solid var(--accent-primary);
+    }
+
+    .arch-connector-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 0.14rem 0.65rem;
+      border-radius: 999px;
+      text-align: center;
+    }
+
+    .arch-connector-data .arch-connector-label {
+      background: var(--bg-warn-soft);
+      color: #7c5210;
+      border: 1px dashed var(--accent-gold);
+    }
+
+    .arch-connector-call .arch-connector-label {
+      background: #ffffff;
+      color: var(--accent-primary);
+      border: 1px solid var(--accent-primary);
+    }
+
+    .arch-connector-arrow {
+      font-size: 0.72rem;
+      line-height: 1;
+      margin-top: -1px;
+    }
+
+    .arch-connector-data .arch-connector-arrow {
+      color: var(--accent-gold);
+    }
+
+    .arch-connector-call .arch-connector-arrow {
+      color: var(--accent-primary);
+    }
+
+    .arch-boundary {
+      background: var(--bg-warn-soft);
+      border: 1.5px solid var(--accent-gold);
+      border-radius: 6px;
+      padding: 0.85rem 1rem;
+      font-size: 0.86rem;
+    }
+
+    .arch-boundary-title {
+      font-weight: 700;
+      color: #7c5210;
+      margin-bottom: 0.45rem;
+    }
+
+    .arch-boundary-routes {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem;
+    }
+
+    .arch-boundary-route {
+      background: rgba(255, 255, 255, 0.78);
+      border: 1px solid #e5cfa0;
+      border-radius: 4px;
+      padding: 0.5rem 0.7rem;
+      font-size: 0.82rem;
+      line-height: 1.5;
+    }
+
+    @media (max-width: 720px) {
+      .arch-split-2,
+      .arch-boundary-routes {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
 </head>
 
 <body>
@@ -21,51 +281,166 @@
 
     <header class="lesson-header">
       <div class="lesson-meta">Reference Document · Lifecycle Architecture Cheat Sheet</div>
-      <h1>ライフサイクル <code>Create_*</code> 関数 &amp; <code>PrimitiveInstruction</code> 3層リファレンス</h1>
+      <h1>ライフサイクル <code>Create_*</code> 関数 &amp; <code>PrimitiveInstruction</code> 構造リファレンス</h1>
       <p class="lesson-subtitle">
-        <code>event-common-func.rosetta</code> に定義された多数の <code>Create_*</code> 関数が、<code>PrimitiveInstruction</code> の 13 属性および上位ビジネスイベントの状態遷移とどのように結びついているかを整理した早見表です。
+        <code>event-common-func.rosetta</code> に定義された多数の <code>Create_*</code> 関数を、<strong>「命令の組み立て（別立てビルダー）」</strong>と<strong>「状態遷移の実行系（ディスパッチャ &rarr; 13 プリミティブ遷移関数）」</strong>の 2 フェーズ・3 役割に整理した早見表です。
       </p>
     </header>
 
-    <!-- Section 1: 3-Layer Architecture -->
+    <!-- Section 1: 2-Phase / 3-Role Architecture -->
     <section>
-      <h2>1. <code>Create_*</code> 関数の 3 層アーキテクチャと <code>output</code> 型による見分け方</h2>
+      <h2>1. <code>Create_*</code> 関数の全体構造（2 フェーズ・3 役割）と <code>output</code> 型による見分け方</h2>
       <p>
-        CDM のイベントモデルは、ビジネス上の出来事（Business Event）ごとに独立した遷移ロジックを増やすのではなく、<strong>少数の原子的な基本操作（<code>PrimitiveInstruction</code>）を合成（Composable）して表現する</strong>設計になっています。そのため <code>event-common-func.rosetta</code> の <code>Create_*</code> 関数群は、以下の <strong>3 層構造</strong> に分かれています。
+        CDM のイベントモデルは、ビジネス上の出来事（Business Event）ごとに独立した遷移ロジックを増やすのではなく、<strong>少数の原子的な基本操作（<code>PrimitiveInstruction</code>）を合成（Composable）して表現する</strong>設計になっています。さらに一次ソースの呼び出し構造を見ると、<strong>「命令データ（<code>Instruction</code>）を組み立てるフェーズ」</strong>と<strong>「その命令を受け取って状態遷移を実行するフェーズ」</strong>がデータ型を介して分離されています。
+      </p>
+      <p>
+        このため <code>Create_*Instruction</code> 系の命令ビルダー関数は、実行系の最上位ではなく <strong><code>Create_BusinessEvent</code> を呼び出さない別立てのヘルパー群</strong>として定義されています。提案（<code>Create_ProposedWorkflowStep</code>）と承認・実行（<code>Create_AcceptedWorkflowStepFromInstruction</code>）を分離するワークフロー設計とも整合する構造です。
       </p>
 
-      <div class="code-header">
-        <span>ライフサイクル遷移の 3 層構造（event-common-func.rosetta / event-workflow-func.rosetta）</span>
+      <div class="arch-diagram" role="figure" aria-label="ライフサイクル遷移の 2 フェーズ・3 役割構造図">
+        <div class="arch-diagram-header">
+          <span class="arch-diagram-title">ライフサイクル遷移の全体構造（event-common-func.rosetta / event-workflow-func.rosetta）</span>
+          <div class="arch-legend">
+            <span class="arch-legend-item"><span class="arch-line-sample data"></span>データの受け渡し（疎結合・関数呼出なし）</span>
+            <span class="arch-legend-item"><span class="arch-line-sample call"></span><code>.rosetta</code> 内の直接の関数呼出</span>
+          </div>
+        </div>
+
+        <div class="arch-diagram-body">
+          <!-- Phase A: Instruction Building -->
+          <div class="arch-phase arch-phase-build">
+            <div class="arch-phase-label">フェーズ A：命令の組み立て（入力データ生成・実行系とは別立て）</div>
+            <div class="arch-split-2">
+              <div class="arch-card">
+                <div class="arch-card-title">
+                  <span>役割① 命令ビルダー関数群（任意利用）</span>
+                  <span class="arch-output-pill">output: PrimitiveInstruction / Instruction (1..*)</span>
+                </div>
+                <p>
+                  <code>Create_TerminationInstruction</code>、<code>Create_RollPrimitiveInstruction</code>、<code>Create_ShapingInstruction</code>、<code>Create_PairOffInstruction</code>、<code>Create_CancellationPrimitiveInstruction</code> 等（セクション 3）
+                </p>
+                <p class="arch-note">
+                  複合イベント向けに 13 プリミティブの組み合わせをデータとして生成して返すのみ。<code>Create_BusinessEvent</code> や <code>Create_TradeState</code> は呼び出さない。
+                </p>
+              </div>
+
+              <div class="arch-card">
+                <div class="arch-card-title">
+                  <span>直接構築（ビルダー不要のケース）</span>
+                  <span class="arch-output-pill">データ構築: Instruction</span>
+                </div>
+                <p>
+                  呼び出し側（業務アプリ・テスト等）が、命令ビルダーを経由せず直接 <code>Instruction</code>（<code>before</code> ＋ <code>PrimitiveInstruction</code>）を組み立てる経路。
+                </p>
+                <p class="arch-note">
+                  新規約定（<code>execution</code>）、決済記録（<code>transfer</code>）、Fixing（<code>reset</code>）、時価評価（<code>valuation</code>）など単一プリミティブ中心のイベントで利用。
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Data Flow Arrow A -> Boundary -->
+          <div class="arch-connector arch-connector-data">
+            <div class="arch-connector-stem"></div>
+            <div class="arch-connector-label">データ受け渡し（関数呼出なし）</div>
+            <div class="arch-connector-stem"></div>
+            <div class="arch-connector-arrow">&#9660;</div>
+          </div>
+
+          <!-- Data Boundary -->
+          <div class="arch-boundary">
+            <div class="arch-boundary-title">データ境界：<code>Instruction</code>（<code>before: TradeState</code> ＋ <code>primitiveInstruction: PrimitiveInstruction</code>）</div>
+            <div class="arch-boundary-routes">
+              <div class="arch-boundary-route">
+                <strong>直接実行ルート</strong>：組み立てた <code>Instruction</code> をそのまま <code>Create_BusinessEvent</code> の入力へ渡す。
+              </div>
+              <div class="arch-boundary-route">
+                <strong>ワークフロー経由ルート（任意）</strong>：<code>EventInstruction</code> に詰めて <code>Create_ProposedWorkflowStep</code>（<code>event-workflow-func.rosetta:L146</code>）で提案し、承認後に実行系へ渡す。
+              </div>
+            </div>
+          </div>
+
+          <!-- Data Flow Arrow Boundary -> Phase B -->
+          <div class="arch-connector arch-connector-data">
+            <div class="arch-connector-stem"></div>
+            <div class="arch-connector-label">実行時に <code>Instruction</code> を入力として渡す</div>
+            <div class="arch-connector-stem"></div>
+            <div class="arch-connector-arrow">&#9660;</div>
+          </div>
+
+          <!-- Phase B: Execution Engine -->
+          <div class="arch-phase arch-phase-exec">
+            <div class="arch-phase-label">フェーズ B：状態遷移の実行系（<code>.rosetta</code> 内の直接の関数呼出階層）</div>
+
+            <div class="arch-card arch-card-optional">
+              <div class="arch-card-title">
+                <span>ワークフロー実行入口（任意）：<code>Create_AcceptedWorkflowStepFromInstruction</code></span>
+                <span class="arch-output-pill">output: WorkflowStep (1..1)</span>
+              </div>
+              <p>
+                <code>event-workflow-func.rosetta:L111-L141</code>。提案済みステップ（<code>proposedWorkflowStep -&gt; proposedEvent -&gt; instruction</code>）を承認し、<code>L136</code> で <code>Create_BusinessEvent</code> を呼び出す。
+              </p>
+            </div>
+
+            <div class="arch-connector arch-connector-call">
+              <div class="arch-connector-stem"></div>
+              <div class="arch-connector-label">直接呼出（<code>event-workflow-func.rosetta:L136</code>）</div>
+              <div class="arch-connector-stem"></div>
+              <div class="arch-connector-arrow">&#9660;</div>
+            </div>
+
+            <div class="arch-card arch-card-dispatcher">
+              <div class="arch-card-title">
+                <span>役割② ディスパッチャ（実行制御）：<code>Create_BusinessEvent</code> / <code>Create_TradeState</code></span>
+                <span class="arch-output-pill">output: BusinessEvent (1..1) / TradeState (1..1)</span>
+              </div>
+              <p>
+                <code>Create_BusinessEvent</code>（<code>event-common-func.rosetta:L2110</code>）が各 <code>Instruction</code> を検査し、次の 3 経路へ振り分ける。
+              </p>
+              <ul class="arch-branches">
+                <li><code>split</code> あり &rarr; <code>Create_Split</code>（<code>event-common-func.rosetta:L887</code>）を呼出（内部 <code>L895</code> で各枝ごとに <code>Create_TradeState</code> を適用）</li>
+                <li><code>exercise</code> あり &rarr; <code>Create_Exercise</code>（<code>event-common-func.rosetta:L498</code>）を呼出（内部 <code>L549</code> で <code>exerciseQuantity</code> に <code>Create_TradeState</code> ＋ 新規 <code>execution</code>）</li>
+                <li>それ以外 &rarr; <code>Create_TradeState</code>（<code>event-common-func.rosetta:L2147</code>）を呼出（残り 11 プリミティブを固定順でパイプライン適用）</li>
+              </ul>
+            </div>
+
+            <div class="arch-connector arch-connector-call">
+              <div class="arch-connector-stem"></div>
+              <div class="arch-connector-label">直接呼出（1 &rarr; 多 2 種 ／ 1 &rarr; 1 11 種）</div>
+              <div class="arch-connector-stem"></div>
+              <div class="arch-connector-arrow">&#9660;</div>
+            </div>
+
+            <div class="arch-card">
+              <div class="arch-card-title">
+                <span>役割③ プリミティブ遷移関数群（全 13 個）</span>
+                <span class="arch-output-pill">output: TradeState (1..1) / TradeState (1..*)</span>
+              </div>
+              <p>
+                <code>PrimitiveInstruction</code> の全 13 属性と 1 対 1 で対応（セクション 2）。
+              </p>
+              <ul class="arch-branches">
+                <li><strong>1 &rarr; 多（2 種）</strong>：<code>Create_Split</code>、<code>Create_Exercise</code>（<code>Create_BusinessEvent</code> から直接呼出）</li>
+                <li><strong>1 &rarr; 1（11 種）</strong>：<code>Create_Execution</code> 〜 <code>Create_StockSplit</code>（<code>Create_TradeState</code> から固定順で呼出）</li>
+              </ul>
+            </div>
+          </div>
+        </div>
       </div>
-      <pre><code>[第 3 層：命令ビルダー関数]  output: PrimitiveInstruction / Instruction
-  Create_TerminationInstruction, Create_RollPrimitiveInstruction,
-  Create_ShapingInstruction, Create_PairOffInstruction, Create_CancellationPrimitiveInstruction 等
-        │
-        │  複合イベントを 13 プリミティブの組み合わせとして組み立てて渡す
-        ▼
-[第 1 層：ディスパッチャ（実行制御）]  output: BusinessEvent / TradeState (1..1)
-  Create_BusinessEvent (event-common-func.rosetta:L2110)
-    ├── split あり    ──▶ Create_Split (L887)    ──▶ 各枝ごとに Create_TradeState を呼出
-    ├── exercise あり ──▶ Create_Exercise (L498) ──▶ exerciseQuantity に Create_TradeState ＋ 新規 execution
-    └── それ以外      ──▶ Create_TradeState (L2147)（残り 11 プリミティブを固定順でパイプライン適用）
-        │
-        ▼
-[第 2 層：プリミティブ遷移関数（13 個）]  output: TradeState (1..1) または TradeState (1..*)
-  PrimitiveInstruction の全 13 属性と 1 対 1 で対応</code></pre>
 
       <div class="callout">
-        <div class="callout-title">一次ソース読解のコツ：<code>output:</code> の型を見れば役割が一目で判別できる</div>
+        <div class="callout-title">一次ソース読解のコツ：<code>output:</code> の型を見れば役割が判別できる</div>
         <ul style="margin-bottom: 0;">
-          <li><strong><code>output: BusinessEvent (1..1)</code> / <code>WorkflowStep (1..1)</code></strong>：イベント・ワークフローの封筒を作る最上位ディスパッチャ（<code>Create_BusinessEvent</code>、<code>Create_WorkflowStep</code>）。</li>
-          <li><strong><code>output: TradeState (1..1)</code> / <code>TradeState (1..*)</code></strong>：<code>PrimitiveInstruction</code> の 1 属性を実行する <strong>第 2 層のプリミティブ状態遷移関数</strong>（全 13 個）。</li>
-          <li><strong><code>output: PrimitiveInstruction (1..1)</code> / <code>Instruction (1..*)</code></strong>：上位の複合ビジネスイベント用にプリミティブを組み合わせる <strong>第 3 層の命令ビルダー関数</strong>（この出力を第 1 層の <code>Create_BusinessEvent</code> に渡して状態遷移させる）。</li>
+          <li><strong><code>output: BusinessEvent (1..1)</code> / <code>WorkflowStep (1..1)</code></strong>：イベント・ワークフローの封筒を作る実行系の入口・ディスパッチャ（<code>Create_BusinessEvent</code>、<code>Create_AcceptedWorkflowStepFromInstruction</code> 等）。</li>
+          <li><strong><code>output: TradeState (1..1)</code> / <code>TradeState (1..*)</code></strong>：単一パイプライン制御の <code>Create_TradeState</code>、および <code>PrimitiveInstruction</code> の各属性を実行する<strong>プリミティブ状態遷移関数</strong>（全 13 個）。</li>
+          <li><strong><code>output: PrimitiveInstruction (1..1)</code> / <code>Instruction (1..*)</code></strong>：上位の複合ビジネスイベント用にプリミティブを組み合わせる<strong>別立ての命令ビルダー関数</strong>（実行系は呼び出さず、生成した命令をデータとして <code>Create_BusinessEvent</code> や <code>Create_ProposedWorkflowStep</code> へ渡す）。</li>
         </ul>
       </div>
     </section>
 
     <!-- Section 2: 1-to-1 Mapping Table of 13 Primitives -->
     <section>
-      <h2>2. <code>PrimitiveInstruction</code> 全 13 属性 &harr; 第 2 層 <code>Create_*</code> 関数 1 対 1 対応表</h2>
+      <h2>2. <code>PrimitiveInstruction</code> 全 13 属性 &harr; プリミティブ遷移関数 1 対 1 対応表</h2>
       <p>
         <code>PrimitiveInstruction</code>（<code>event-common-type.rosetta:L45-L58</code>）の 13 属性は、取引数が増える <strong>1 &rarr; 多（2 種）</strong> と単一取引を更新する <strong>1 &rarr; 1（11 種）</strong> に分かれ、<code>event-common-func.rosetta</code> 内の 13 個の状態遷移関数と 1 対 1 で対応しています。
       </p>
@@ -176,11 +551,11 @@
       </table>
     </section>
 
-    <!-- Section 3: Layer 3 Instruction Builders -->
+    <!-- Section 3: Standalone Instruction Builders -->
     <section>
-      <h2>3. 第 3 層：主な命令ビルダー関数（<code>Create_*Instruction</code>）一覧</h2>
+      <h2>3. 別立ての命令ビルダー関数（<code>Create_*Instruction</code>）一覧</h2>
       <p>
-        上位の複合ビジネスイベントは、新しい <code>PrimitiveInstruction</code> 属性を増やすのではなく、第 2 層のプリミティブを組み合わせて返すビルダー関数として定義されています（いずれも <code>event-common-func.rosetta</code>）。
+        上位の複合ビジネスイベントは、新しい <code>PrimitiveInstruction</code> 属性を増やすのではなく、既存のプリミティブを組み合わせてデータとして返す別立てのビルダー関数として定義されています（いずれも <code>event-common-func.rosetta</code>）。これらは <code>Create_BusinessEvent</code> を直接呼び出さず、返却した命令をアプリ側または <code>WorkflowStep</code> 経由で実行系へ渡します。
       </p>
 
       <table>
@@ -248,13 +623,13 @@
       <h2>4. 設計上の重要ポイント：なぜ <code>Create_Expiry</code> が存在しないのか</h2>
       <ul>
         <li>
-          <strong>取引数が増えない閉鎖は <code>quantityChange</code> に集約する方針</strong>：オプションの権利行使（<code>Create_Exercise</code>）は原取引から Replacement Trade を生む（1 &rarr; 2）ため専用プリミティブを持ちますが、権利消滅（Expiry）・満期終了（Maturity）・途中解約（Termination）はいずれも「単一取引の残高を 0 にして閉鎖する（1 &rarr; 1）」操作のため、第 2 層では <code>Create_QuantityChange</code> を共通利用します。
+          <strong>取引数が増えない閉鎖は <code>quantityChange</code> に集約する方針</strong>：オプションの権利行使（<code>Create_Exercise</code>）は原取引から Replacement Trade を生む（1 &rarr; 2）ため専用プリミティブを持ちますが、権利消滅（Expiry）・満期終了（Maturity）・途中解約（Termination）はいずれも「単一取引の残高を 0 にして閉鎖する（1 &rarr; 1）」操作のため、プリミティブ遷移関数としては <code>Create_QuantityChange</code> を共通利用します。
         </li>
         <li>
-          <strong>現行 <code>Create_TradeState</code> の閉鎖理由ハードコードに注意</strong>：<code>Create_TradeState</code>（<code>event-common-func.rosetta:L2244-L2250</code>）は <code>positionState = Closed</code> となった際に一律 <code>closedState -&gt; state: ClosedStateEnum -&gt; Terminated</code>・<code>activityDate: empty</code> を設定します。したがって、権利消滅（<code>ClosedStateEnum -&gt; Expired</code>）や全額行使（<code>ClosedStateEnum -&gt; Exercised</code>）を正確に区別するには、第 1 層実行後の後処理（または独自拡張ビルダー／遷移関数）で <code>closedState -&gt; state</code> と <code>activityDate</code> を明示設定する設計が必要です。
+          <strong>現行 <code>Create_TradeState</code> の閉鎖理由ハードコードに注意</strong>：<code>Create_TradeState</code>（<code>event-common-func.rosetta:L2244-L2250</code>）は <code>positionState = Closed</code> となった際に一律 <code>closedState -&gt; state: ClosedStateEnum -&gt; Terminated</code>・<code>activityDate: empty</code> を設定します。したがって、権利消滅（<code>ClosedStateEnum -&gt; Expired</code>）や全額行使（<code>ClosedStateEnum -&gt; Exercised</code>）を正確に区別するには、<code>Create_BusinessEvent</code> / <code>Create_TradeState</code> 実行後の後処理（または独自拡張ビルダー／遷移関数）で <code>closedState -&gt; state</code> と <code>activityDate</code> を明示設定する設計が必要です。
         </li>
         <li>
-          <strong>関連レッスン</strong>：各プリミティブの適用順序と横断イベントの詳細は <a href="../lessons/0009-lifecycle-foundation-and-cross-product-events.html">Lesson 0009（ライフサイクル共通基盤）</a>、<code>Create_Exercise</code> と Expiry の FX オプション実務適用は <a href="../lessons/0012-fx-vanilla-option-ndo-lifecycle.html">Lesson 0012（為替オプション① Vanilla / NDO ライフサイクル）</a> を参照してください。
+          <strong>関連レッスン</strong>：各プリミティブの適用順序と横断イベントの詳細は <a href="../lessons/0009-lifecycle-foundation-and-cross-product-events.html">Lesson 0009（ライフサイクル共通基盤）</a>、<code>Create_Exercise</code> と Expiry の FX オプション実務適用は <a href="../lessons/0012-fx-vanilla-option-ndo-lifecycle.html">Lesson 0012（為替オプション① Vanilla / NDO ライフサイクル）</a>、アジアン複数回観測 <code>Reset</code> とバリア Knock-out / Knock-in（<code>Create_TermsChange</code>）・ギャップ行使の適用は <a href="../lessons/0013-fx-asian-barrier-gap-lifecycle.html">Lesson 0013（為替オプション② アジアン・バリア・ギャップのライフサイクル）</a> を参照してください。
         </li>
       </ul>
     </section>

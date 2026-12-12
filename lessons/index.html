@@ -198,9 +198,9 @@
               <span class="card-num">REFERENCE 03</span>
               <span class="status-pill ready">公開中</span>
             </div>
-            <h3 class="card-title">ライフサイクル <code>Create_*</code> 関数 &amp; <code>PrimitiveInstruction</code> 3層リファレンス</h3>
+            <h3 class="card-title">ライフサイクル <code>Create_*</code> 関数 &amp; <code>PrimitiveInstruction</code> 構造リファレンス</h3>
             <p class="card-desc">
-              ディスパッチャ（<code>Create_BusinessEvent</code> / <code>Create_TradeState</code>）、13 プリミティブ遷移関数、および複合イベント用命令ビルダー（<code>Create_*Instruction</code>）の3層構造と対応早見表。
+              別立ての命令ビルダー（<code>Create_*Instruction</code>）と、状態遷移の実行系（ディスパッチャ <code>Create_BusinessEvent</code> / <code>Create_TradeState</code> &rarr; 13 プリミティブ遷移関数）の構造と対応早見表。
             </p>
           </div>
           <div class="card-tags">
@@ -480,44 +480,44 @@
           </div>
         </a>
 
-        <div class="lesson-card upcoming">
+        <a class="lesson-card" href="./0013-fx-asian-barrier-gap-lifecycle.html">
           <div>
             <div class="card-header-row">
               <span class="card-num">LESSON 0013</span>
-              <span class="status-pill planned">予定</span>
+              <span class="status-pill ready">公開中</span>
             </div>
             <h3 class="card-title">為替オプション② アジアン・バリア・ギャップのライフサイクル</h3>
             <p class="card-desc">
-              アジアンの複数回観測（<code>observations</code> と <code>averagingMethodology</code> による <code>Reset</code>）、バリア到達時の
-              Knock-out / Knock-in 遷移、ギャップオプションのトリガー <i>K</i><sub>2</sub> 判定とストライク <i>K</i><sub>1</sub> での権利行使を検証。
+              アジアンの複数回観測（<code>observations</code> と <code>averagingMethodology</code> による <code>Reset</code>、アベレージ・ストライクの 2 段階遷移）、バリア到達時の
+              Knock-out / Knock-in 状態遷移と <code>observationHistory</code> の境界、ギャップオプションのトリガー <i>K</i><sub>2</sub> 判定とストライク <i>K</i><sub>1</sub> 基準の権利行使を検証。
             </p>
           </div>
           <div class="card-tags">
             <code>averagingMethodology</code>
-            <code>Trigger / Barrier</code>
-            <code>Gap Option</code>
-            <code>Reset</code>
+            <code>TermsChange / Knock-in</code>
+            <code>Qualify_Termination</code>
+            <code>Gap Option K1/K2</code>
           </div>
-        </div>
+        </a>
 
-        <div class="lesson-card upcoming">
+        <a class="lesson-card" href="./0014-synthetic-multi-forward-lifecycle.html">
           <div>
             <div class="card-header-row">
               <span class="card-num">LESSON 0014</span>
-              <span class="status-pill planned">予定</span>
+              <span class="status-pill ready">公開中</span>
             </div>
             <h3 class="card-title">シンセティック・マルチフォワードのライフサイクル（期日別一部行使・Call/Put 消滅）</h3>
             <p class="card-desc">
-              Lesson 0008 の3つのマッピング設計パターン（単一 <code>Trade</code> 複数 <code>OptionPayout</code>、<code>CalculationSchedule</code>、<code>packageReference</code>）ごとに、期日別一部行使（Partial Exercise）、同一期日 Call/Put ペアの一方行使と対向レッグの権利消滅（Expiry）、残高・決済状態管理を比較。
+              Lesson 0008 の 3 つのマッピング設計パターン（<code>packageReference</code> 独立 <code>Trade</code>、単一 <code>Trade</code> 複数 <code>OptionPayout</code> ＋ マルチ <code>TradeLot</code>、<code>CalculationSchedule</code> / <code>datedValue</code>）ごとに、期日別一部行使（Partial / Multiple Exercise）、同一期日 Call/Put ペアの一方行使と対向レッグの権利消滅（Expiry）、残高・決済管理および <code>.rosetta</code> 関数制約を比較。
             </p>
           </div>
           <div class="card-tags">
             <code>Partial Exercise</code>
             <code>Call / Put Expiry</code>
-            <code>Multi-Payout</code>
+            <code>lotIdentifier</code>
             <code>packageReference</code>
           </div>
-        </div>
+        </a>
       </div>
     </section>
 

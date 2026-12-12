@@ -1,0 +1,1308 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lesson 0014: シンセティック・マルチフォワードのライフサイクル（3 設計パターンの期日別行使・対向レッグ消滅・残高管理の比較）</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="./index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="./index.html">カリキュラム一覧</a>
+        <a href="./0013-fx-asian-barrier-gap-lifecycle.html">&larr; 前のレッスン (Lesson 0013)</a>
+        <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Phase 4 · Lesson 0014 · Synthetic Multi-Forward Lifecycle Events</div>
+      <h1>シンセティック・マルチフォワードのライフサイクル（期日別一部行使・同一期日 Call/Put ペアの一方行使と対向消滅・3 設計パターンの比較）</h1>
+      <p class="lesson-subtitle">
+        Phase 4（為替取引のライフサイクルイベント詳細）の総仕上げとして、<a href="./0008-synthetic-multi-forward-mapping.html">Lesson 0008</a> で設計した <strong>シンセティック・マルチフォワード（Synthetic Multi-Forward）の 3 つのデータ表現パターン（パターン C：<code>packageReference</code> 独立 <code>Trade</code> 分割、パターン A：単一 <code>Trade</code> 複数 <code>OptionPayout</code>、パターン B：<code>CalculationSchedule</code> / <code>datedValue</code> 集約）</strong>が、各期日到来時の <strong>権利行使（Exercise / Partial Exercise）</strong>・<strong>対向レッグの権利消滅（Expiry）</strong>・<strong>残高および決済管理</strong>でどのように振る舞うかを、一次ソース（<code>event-common-type.rosetta</code>、<code>event-common-func.rosetta</code>、<code>event-qualification-func.rosetta</code>、<code>product-common-settlement-func.rosetta</code>、<code>product-template-func.rosetta</code>、<code>base-math-func.rosetta</code>）に基づいて検証・比較します。
+      </p>
+    </header>
+
+    <div class="callout callout-mission">
+      <div class="callout-title">🎯 このレッスンの到達ゴール（Missionへの接続）</div>
+      <p style="margin-bottom: 0;">
+        ① 同一期日 <i>T</i><sub><i>i</i></sub> における <strong>「ITM レッグの権利行使（Call 維持 / Put 反転による同一方向 Replacement FX Forward 生成）と OTM 対向レッグの権利消滅（Expiry）」</strong> について、<code>Qualify_Exercise</code> の命令数制約に基づくイベント分離原則を説明でき、② <strong>パターン C（<code>packageReference</code>）・パターン A（複数 <code>OptionPayout</code> と <code>lotIdentifier</code> による <code>TradeLot</code> 分離）・パターン B（<code>CalculationSchedule</code> / <code>datedValue</code> / <code>multipleExercise</code>）</strong> の各ライフサイクル遷移と <code>UpdateAmountForEachMatchingQuantity</code>・<code>Create_Exercise</code>・<code>UpdateNonNegativeDatedValues</code> の一次ソース制約を検証でき、③ <code>tradeLot -&gt; priceQuantity</code>・<code>state</code>・イベント認定結果の観点から実務要件に適した設計を選択・レビューできるようになります。
+      </p>
+    </div>
+
+    <!-- Section 1: Lifecycle Overview & Interactive Explorer -->
+    <section>
+      <h2>1. シンセティック・マルチフォワードのライフサイクル全体像と期日別処理の基本原則</h2>
+      <p>
+        本レッスンでは、Lesson 0008 と同じ <strong>3 期日 USD/JPY シンセティック・マルチフォワード</strong> を共通題材として各設計パターンのライフサイクルを追跡します（あわせてステップ・ストライク型、レンジ・フォワード型、レシオ 1:2 型、および NDO 差金決済型での差分も確認します）。
+      </p>
+
+      <div class="callout">
+        <div class="callout-title">共通ケース：3 期日 USD/JPY フラット・シンセティック・マルチフォワード（約定日 2026-06-15）</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>当事者と方向</strong>：顧客 <code>Party1</code> が各期日に <strong>USD Call 買い（<code>buyer: Party1, seller: Party2</code>）・USD Put 売り（<code>buyer: Party2, seller: Party1</code>）</strong> を組成し、各期日に銀行 <code>Party2</code> から基準通貨 <code>USD</code> を受け取り、対価通貨 <code>JPY</code> を支払う。</li>
+          <li><strong>共通条件（フラット型）</strong>：各期日の想定元本 <code>1,000,000 USD</code>（3 期日合計 <code>3,000,000 USD</code>）、ストライク <i>K</i> = <code>148.00 JPY/USD</code>、各期日の対価通貨金額 <code>derivedQuantity = 148,000,000 JPY</code>、決済方式は現物受渡（<code>Physical</code>）。</li>
+          <li><strong>3 期日スケジュールと満期スポットシナリオ</strong>：
+            <ul>
+              <li><strong>期日 <i>T</i><sub>1</sub>（満期 <code>2026-07-15</code> / 受渡 <code>2026-07-17</code>）</strong>：スポット <i>S</i><sub><i>T</i><sub>1</sub></sub> = <code>152.00</code> &gt; <code>148.00</code> &rarr; 顧客 <code>Party1</code> が <strong>Call を行使</strong>、銀行 <code>Party2</code> の <strong>Put は OTM 消滅（Expiry）</strong>。</li>
+              <li><strong>期日 <i>T</i><sub>2</sub>（満期 <code>2026-08-17</code> / 受渡 <code>2026-08-19</code>）</strong>：スポット <i>S</i><sub><i>T</i><sub>2</sub></sub> = <code>144.00</code> &lt; <code>148.00</code> &rarr; 銀行 <code>Party2</code> が <strong>Put を行使</strong>（方向反転）、顧客 <code>Party1</code> の <strong>Call は OTM 消滅（Expiry）</strong>。</li>
+              <li><strong>期日 <i>T</i><sub>3</sub>（満期 <code>2026-09-15</code> / 受渡 <code>2026-09-17</code>）</strong>：スポット <i>S</i><sub><i>T</i><sub>3</sub></sub> = <code>150.00</code> &gt; <code>148.00</code> &rarr; 顧客 <code>Party1</code> が <strong>Call を行使</strong>、銀行 <code>Party2</code> の <strong>Put は OTM 消滅（Expiry）</strong>。全 3 期日が完了。</li>
+            </ul>
+          </li>
+        </ul>
+      </div>
+
+      <p>
+        期日 <i>T</i><sub>1</sub>〜<i>T</i><sub>3</sub> を通じて共通する金融実務上の要点は以下の 3 点です。
+      </p>
+      <ul>
+        <li>
+          <strong>① 同一期日内での二者択一（Call 行使＋Put 消滅、または Put 行使＋Call 消滅）</strong>：フラット型（同一ストライク <i>K</i>）では、満期レートが <i>S</i><sub><i>T</i><sub><i>i</i></sub></sub> &ne; <i>K</i> である限り、必ず Call と Put の <strong>一方のみが ITM として権利行使</strong> され、<strong>他方は OTM として権利消滅（Expiry）</strong> します（なお、<i>K</i><sub>put</sub> &lt; <i>K</i><sub>call</sub> のレンジ・フォワードで <i>K</i><sub>put</sub> &lt; <i>S</i><sub><i>T</i><sub><i>i</i></sub></sub> &lt; <i>K</i><sub>call</sub> となった場合は両レッグとも OTM で権利消滅します）。
+        </li>
+        <li>
+          <strong>② Call 行使と Put 行使の決済方向一致</strong>：期日 <i>T</i><sub>1</sub> の Call 行使（<code>optionType: Call</code>、反転なし）でも、期日 <i>T</i><sub>2</sub> の Put 行使（<code>optionType: Put</code>、方向反転）でも、生成される Replacement FX Forward（<code>SettlementPayout</code>）の <code>payerReceiver</code> はともに <strong><code>payer: Party2, receiver: Party1</code></strong>（銀行が <code>USD</code> 引渡、顧客が <code>JPY</code> 支払）へ収束します。
+        </li>
+        <li>
+          <strong>③ 残存期日（<i>T</i><sub>2</sub>・<i>T</i><sub>3</sub>）の無影響な継続</strong>：期日 <i>T</i><sub>1</sub> の行使・消滅処理を実行しても、未到来期日（<i>T</i><sub>2</sub>・<i>T</i><sub>3</sub>）の権利・想定元本・ストライクは損なわれずに <code>Formed</code>（Open）のまま維持される必要があります。
+        </li>
+      </ul>
+
+      <h3>1-1. 本レッスンの読み進め方：3 つの設計パターンと個別ビューアの構成</h3>
+      <p>
+        シンセティック・マルチフォワードは、Lesson 0008 で整理した <strong>3 つのマッピング設計パターン</strong> のどれを選ぶかによって、ライフサイクルで使用する <code>.rosetta</code> の型・関数・制約が大きく異なります。以下の §2〜§4 では、パターンごとに前提を切り替える負担を避けるため、<strong>各パターンの先頭に専用の「トップダウン型階層＆一次ソース対比ビューア」を配置</strong> して順に検証します。
+      </p>
+      <ul>
+        <li><strong>§2 パターン C（推奨設計）</strong>：2<i>N</i> 本の独立 <code>Trade</code> ＋ <code>packageReference</code>（<code>IdentifiedList</code>・<code>condition PackageTrade</code>・<code>Qualify_Exercise</code> の 2 イベント分離原則）</li>
+        <li><strong>§3 パターン A（単一契約管理）</strong>：単一 <code>Trade</code>・2<i>N</i> 個の <code>OptionPayout</code> ＋ マルチ <code>TradeLot</code>（<code>lotIdentifier</code>・<code>UpdateAmountForEachMatchingQuantity</code>・<code>Create_Exercise</code> の境界）</li>
+        <li><strong>§4 パターン B（フラット限定）</strong>：単一 <code>Trade</code>・Call×1＋Put×1 ＋ <code>CalculationSchedule</code> / <code>datedValue</code>（<code>AmountOnlyExists</code>・<code>BermudaExercise</code> / <code>MultipleExercise</code>・<code>UpdateNonNegativeDatedValues</code>）</li>
+      </ul>
+    </section>
+
+    <!-- Section 2: Recommended Pattern C (Package Trades) -->
+    <section>
+      <h2>2. 推奨設計（パターン C）：<code>packageReference</code> 独立 <code>Trade</code> 分割パターンのライフサイクル</h2>
+      <p>
+        実務の FX オプション管理・規制報告（UTI/USI 管理）および CDM 標準の <code>Qualify_*</code> 関数群との整合性が最も高いのが、<strong>パターン C（2<i>N</i> 個の独立 <code>Trade</code> に分割し <code>IdentifiedList</code> で束ねる設計）</strong>です。ここでは 3 期日・計 6 本の独立 <code>Trade</code>（<code>SMF-T1-CALL</code>, <code>SMF-T1-PUT</code>, <code>SMF-T2-CALL</code>, <code>SMF-T2-PUT</code>, <code>SMF-T3-CALL</code>, <code>SMF-T3-PUT</code>、共通パッケージ ID <code>PKG-SMF-20260615-01</code>）を前提に、使用する一次ソースと時系列イベントを追跡します。
+      </p>
+
+      <h3>2-1. パターン C 専用：トップダウン型階層＆一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の 4 つの層をクリックし、パターン C（独立 <code>Trade</code> パッケージ）の約定・行使・対向消滅を支える <code>.rosetta</code> 定義を確認してください。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="c-package-init">
+            <span class="node-level">Layer 1 · Package Execution</span>
+            <span class="node-name">packageInformation / IdentifiedList</span>
+            <span class="node-ja">約定時の 6 本一括組成とパッケージ ID 管理</span>
+          </button>
+          <div class="tree-arrow">↓ 各構成 <code>Trade</code> と代替 FX Forward の境界</div>
+
+          <button class="tree-node-btn" data-node="c-package-cond">
+            <span class="node-level">Layer 2 · Trade Integrity &amp; Lineage</span>
+            <span class="node-name">condition PackageTrade / WorkflowStep</span>
+            <span class="node-ja">代替先渡への参照除外と系譜追跡</span>
+          </button>
+          <div class="tree-arrow">↓ 期日到来時（ITM レッグの権利行使）</div>
+
+          <button class="tree-node-btn" data-node="c-qualify-exercise">
+            <span class="node-level">Layer 3 · ITM Leg Exercise</span>
+            <span class="node-name">Qualify_Exercise / OptionExercise</span>
+            <span class="node-ja">命令数 1/2 制約と 2 イベント分離原則</span>
+          </button>
+          <div class="tree-arrow">↓ 同一期日（OTM 対向レッグの権利消滅）</div>
+
+          <button class="tree-node-btn" data-node="c-counter-expiry">
+            <span class="node-level">Layer 4 · OTM Counter-Leg Expiry</span>
+            <span class="node-name">Qualify_Termination / ClosedStateEnum</span>
+            <span class="node-ja">対向レッグの独立閉鎖と残存期日の維持</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">パターン C 実務の要点</button>
+          </div>
+
+          <!-- C Node 1 -->
+          <div class="node-detail-card" data-node-content="c-package-init" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>base-staticdata-identifier-type.rosetta (L28-L33), event-workflow-type.rosetta (L80-L81), event-common-func.rosetta (L1965-L1976)</span>
+              </div>
+              <pre><code><span class="cm">// パッケージ識別子と構成取引一覧（2 件以上必須）</span>
+<span class="kw">type</span> <span class="ty">IdentifiedList</span>:
+    <span class="mt">[metadata key]</span>
+    listId <span class="ty">Identifier</span> (1..1)        <span class="cm">// パッケージ ID（例：PKG-SMF-20260615-01）</span>
+    componentId <span class="ty">Identifier</span> (2..*)   <span class="cm">// 構成 6 本の tradeIdentifier 一覧</span>
+    price <span class="ty">Price</span> (0..1)              <span class="cm">// パッケージ全体価格（任意）</span>
+
+<span class="cm">// EventInstruction (event-workflow-type.rosetta:L80-L81)</span>
+packageInformation <span class="ty">IdentifiedList</span> (0..1)
+instruction <span class="ty">Instruction</span> (0..*)      <span class="cm">// 6 本一括（1 イベント）または取引別（6 イベント）</span>
+
+<span class="cm">// 1 取引分の packageReference 付与ヘルパー (event-common-func.rosetta:L1965-L1976)</span>
+<span class="kw">func</span> Create_PackageExecutionDetails:
+    <span class="kw">inputs</span>: executionDetails <span class="ty">ExecutionDetails</span> (0..1), listId <span class="ty">Identifier</span> (1..1), componentId <span class="ty">Identifier</span> (2..*)
+    <span class="kw">output</span>: newExecutionDetails <span class="ty">ExecutionDetails</span> (1..1)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                約定・契約成立時（Step 0）には、共通の <code>IdentifiedList</code>（<code>listId</code>＋6 本の <code>componentId</code>）を各取引の <code>executionDetails -&gt; packageReference</code> へ設定し、6 本の独立 <code>Trade</code> を組成します。
+              </p>
+              <ul>
+                <li><strong>商品認定との整合</strong>：各 <code>Trade</code> が単一の <code>OptionPayout</code> のみを持つため、6 本すべてが <code>Qualify_ForeignExchange_VanillaOption = True</code>（または <code>NDO = True</code>）と自動認定されます。</li>
+                <li><strong>新規パッケージ約定の組み立て</strong>：新規 6 本を一括生成する専用関数は現行 CDM にないため、アプリ側の Java Builder API と <code>Create_PackageExecutionDetails</code>・<code>Create_BusinessEvent</code> を組み合わせて構築します（イベント粒度の選択は §2-3 で詳述）。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- C Node 2 -->
+          <div class="node-detail-card" data-node-content="c-package-cond" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L316-L318, L492-L497) &amp; event-workflow-type.rosetta (L46-L47)</span>
+              </div>
+              <pre><code><span class="cm">// Trade -&gt; condition PackageTrade (event-common-type.rosetta:L316-L318)</span>
+<span class="cd">condition</span> PackageTrade:
+    <span class="kw">if</span> executionDetails -&gt; packageReference exists
+    <span class="kw">then</span> executionDetails -&gt; packageReference -&gt; componentId -&gt; assignedIdentifier
+        <span class="kw">contains</span> tradeIdentifier -&gt; assignedIdentifier
+
+<span class="cm">// ExecutionDetails (event-common-type.rosetta:L492-L497)</span>
+<span class="kw">type</span> <span class="ty">ExecutionDetails</span>:
+    executionType <span class="ty">ExecutionTypeEnum</span> (1..1)
+    executionVenue <span class="ty">LegalEntity</span> (0..1)
+    packageReference <span class="ty">IdentifiedList</span> (0..1)
+
+<span class="cm">// WorkflowStep (event-workflow-type.rosetta:L46-L47)</span>
+previousWorkflowStep <span class="ty">WorkflowStep</span> (0..1)
+    <span class="mt">[metadata reference]</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                パターン C では、権利行使で新規生成される Replacement FX Forward（例：<code>SMF-T1-FWD</code>）における <code>packageReference</code> の扱いに注意が必要です。
+              </p>
+              <ul>
+                <li><strong>元の <code>packageReference</code> を複製しない</strong>：<code>SMF-T1-FWD</code> は約定時のパッケージ構成一覧（<code>componentId</code> = 6 本のオプション ID）に含まれないため、元の <code>packageReference</code> を引き継ぐと <strong><code>condition PackageTrade</code> に違反</strong>します。</li>
+                <li><strong>系譜の保持</strong>：新 FX Forward の <code>packageReference</code> は空とし、行使イベントの <code>BusinessEvent</code>（<code>before</code> 参照と <code>after</code> 出力）および <code>WorkflowStep -&gt; previousWorkflowStep</code> で元オプションとの繋がりを保持します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- C Node 3 -->
+          <div class="node-detail-card" data-node-content="c-qualify-exercise" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-qualification-func.rosetta (L198-L213) &amp; event-common-enum.rosetta (L44)</span>
+              </div>
+              <pre><code><span class="cm">// EventIntentEnum (event-common-enum.rosetta:L44)</span>
+OptionExercise &lt;<span class="st">"The intent is to Exercise a contract that is made of one or several option payout legs..."</span>&gt;
+
+<span class="cm">// Qualify_Exercise (event-qualification-func.rosetta:L198-L213)</span>
+<span class="kw">func</span> Qualify_Exercise:
+    [<span class="kw">qualification</span> BusinessEvent]
+    <span class="kw">set</span> is_event:
+        businessEvent -&gt; intent = <span class="ty">EventIntentEnum</span> -&gt; OptionExercise
+            <span class="kw">and</span> ((businessEvent -&gt; instruction count = 1
+                    <span class="kw">and</span> (businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; quantityChange exists
+                        <span class="kw">and</span> businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; transfer exists))
+                <span class="kw">or</span> (businessEvent -&gt; instruction count = 2
+                    <span class="kw">and</span> (businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; quantityChange exists
+                        <span class="kw">and</span> businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; execution exists))
+                <span class="kw">or</span> (businessEvent -&gt; instruction count = 1
+                    <span class="kw">and</span> businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; exercise exists))</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>Qualify_Exercise</code> は <strong><code>instruction count = 1</code> または <code>2</code></strong> のみを認定します。
+              </p>
+              <ul>
+                <li><strong>3 命令の混載禁止</strong>：期日 <i>T</i><sub>1</sub> の Call 行使（命令① Call の <code>quantityChange(0)</code>＋命令② 新 FX Forward の <code>execution</code>）に、対向 Put の消滅命令（命令③）を混ぜて 3 命令にすると <code>Qualify_Exercise = False</code> になります。</li>
+                <li><strong>2 イベント分離</strong>：ITM レッグの権利行使を 1 つの <code>BusinessEvent</code>（2 命令・現物、または 1 命令・NDO 差金）で完結させ、OTM 対向レッグの消滅は別イベントへ分離します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- C Node 4 -->
+          <div class="node-detail-card" data-node-content="c-counter-expiry" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-qualification-func.rosetta (L841-L860) &amp; event-common-enum.rosetta (L175-L182)</span>
+              </div>
+              <pre><code><span class="cm">// Qualify_Termination (event-qualification-func.rosetta:L841-L860)</span>
+<span class="kw">func</span> Qualify_Termination:
+    <span class="kw">alias</span> primitiveInstruction:
+        businessEvent -&gt; instruction -&gt; primitiveInstruction only-element
+    <span class="kw">set</span> is_event:
+        businessEvent -&gt; intent is absent
+            <span class="kw">and</span> (primitiveInstruction -&gt; quantityChange only exists
+                <span class="kw">or</span> (primitiveInstruction -&gt; quantityChange, primitiveInstruction -&gt; transfer) only exists)
+            <span class="kw">and</span> (QuantityDecreasedToZero(businessEvent -&gt; instruction -&gt; before, businessEvent -&gt; after) = True)
+            <span class="kw">and</span> (businessEvent -&gt; after -&gt; state -&gt; closedState -&gt; state all = ClosedStateEnum -&gt; Terminated)
+
+<span class="cm">// ClosedStateEnum (event-common-enum.rosetta:L175-L182)</span>
+<span class="kw">enum</span> <span class="ty">ClosedStateEnum</span>:
+    Allocated | Cancelled | Exercised | Expired | Matured | Novated | Terminated</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                パターン C では、OTM 対向レッグ（例：期日 <i>T</i><sub>1</sub> の <code>SMF-T1-PUT</code>）を単体 <code>Trade</code> に対する 1 命令の <code>quantityChange(Replace, 0)</code> で閉鎖します。
+              </p>
+              <ul>
+                <li><strong>閉鎖理由の補完</strong>：現行 <code>Create_TradeState</code>（<code>event-common-func.rosetta:L2247</code>）は一律 <code>Terminated</code> を出力するため、満期消滅の実務記録では <code>ClosedStateEnum -&gt; Expired</code>（<code>activityDate: 2026-07-15</code>）へ補完します。</li>
+                <li><strong>残存期日の独立維持</strong>：<i>T</i><sub>1</sub> の 2 本を閉鎖しても、未到来期日（<i>T</i><sub>2</sub>・<i>T</i><sub>3</sub> の 4 本）は独立した <code>TradeState</code> のため一切触れずに <code>Formed</code> 状態が保たれます。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <h3>2-2. 時系列フロー：約定 → <i>T</i><sub>1</sub>（Call 行使＋Put 消滅）→ <i>T</i><sub>2</sub>（Put 行使＋Call 消滅）→ <i>T</i><sub>3</sub></h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 15%;">時点・イベント</th>
+            <th style="width: 27%;">対象 <code>TradeState</code> と市場条件</th>
+            <th style="width: 34%;">CDM イベント構成（<code>BusinessEvent</code>）</th>
+            <th style="width: 24%;">事後の状態・<code>Qualify_*</code> 認定</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Step 0</strong><br />約定・契約成立<br /><code>2026-06-15</code></td>
+            <td>6 本の独立 <code>Trade</code> を組成（各 1 個の <code>OptionPayout</code>・<code>1,000,000 USD</code>・<i>K</i> = <code>148.00</code>）</td>
+            <td>
+              各取引に <code>Create_PackageExecutionDetails</code> 等で共通 <code>packageReference</code>（6 ID 一覧）を付与し、6 本の <code>Instruction</code>（<code>execution</code> + <code>contractFormation</code>）を <strong>1 本の <code>BusinessEvent</code>（＋<code>packageInformation</code> 補完）</strong> または <strong>取引別 6 本の <code>BusinessEvent</code></strong> で実行（選び方は §2-3）。
+            </td>
+            <td>
+              6 本すべて <code>Formed</code>。<br />
+              各 <code>Trade</code> は単一 <code>OptionPayout</code> のため <strong><code>Qualify_ForeignExchange_VanillaOption = True</code></strong>。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Step 1a</strong><br />期日 <i>T</i><sub>1</sub> Call 行使<br /><code>2026-07-15</code></td>
+            <td><code>SMF-T1-CALL</code><br />（<i>S</i><sub><i>T</i><sub>1</sub></sub> = <code>152.00</code> &gt; <code>148.00</code>、ITM）</td>
+            <td>
+              <strong><code>intent: OptionExercise</code>（2 命令構成）</strong>：<br />
+              ・命令①：<code>SMF-T1-CALL</code> を <code>quantityChange(Replace, 0)</code> で全額行使閉鎖。<br />
+              ・命令②：<code>execution</code> で <strong>Replacement FX Forward <code>SMF-T1-FWD</code></strong>（<code>SettlementPayout</code>、<code>payer: Party2 &rarr; receiver: Party1</code>、<code>1M USD</code> / <code>148M JPY</code>、<code>valueDate: 2026-07-17</code>）を生成。
+            </td>
+            <td>
+              ・<code>SMF-T1-CALL</code>：<code>Closed / Exercised</code><br />
+              ・<code>SMF-T1-FWD</code>：<code>Formed</code>（<code>Qualify_ForeignExchange_Spot_Forward = True</code>）<br />
+              ・イベント：<strong><code>Qualify_Exercise = True</code></strong>
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Step 1b</strong><br />期日 <i>T</i><sub>1</sub> Put 消滅<br /><code>2026-07-15</code></td>
+            <td><code>SMF-T1-PUT</code><br />（<i>S</i><sub><i>T</i><sub>1</sub></sub> = <code>152.00</code> &gt; <code>148.00</code>、OTM）</td>
+            <td>
+              <strong>別個の <code>BusinessEvent</code>（1 命令構成）</strong>：<br />
+              ・<code>intent: absent</code>（または <code>OptionExercise</code> を使わない満期消滅）。<br />
+              ・命令①：<code>SMF-T1-PUT</code> に <code>quantityChange(Replace, 0)</code> を適用し、<code>ClosedStateEnum -&gt; Expired</code>（<code>activityDate: 2026-07-15</code>）を設定。
+            </td>
+            <td>
+              ・<code>SMF-T1-PUT</code>：<code>Closed / Expired</code><br />
+              ・残存 4 本（<i>T</i><sub>2</sub>・<i>T</i><sub>3</sub>）は一切変更なし（<code>Formed</code> 継続）。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Step 1c</strong><br />期日 <i>T</i><sub>1</sub> 物理受渡<br /><code>2026-07-17</code></td>
+            <td><code>SMF-T1-FWD</code><br />（Value Date 到来）</td>
+            <td>
+              Lesson 0010 の FX Forward 受渡フロー：2 本の <code>ScheduledTransfer</code>（<code>transferType: Principal</code>：① <code>Party2 &rarr; Party1</code> <code>1,000,000 USD</code>、② <code>Party1 &rarr; Party2</code> <code>148,000,000 JPY</code>）を <code>transferHistory</code> に記録。
+            </td>
+            <td>
+              ・<code>SMF-T1-FWD</code>：<code>Settled</code>（全受渡完了）。<br />
+              ・イベント：<code>Qualify_CashTransfer = True</code>。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Step 2a / 2b</strong><br />期日 <i>T</i><sub>2</sub> Put 行使<br />＋ Call 消滅<br /><code>2026-08-17</code></td>
+            <td>
+              <code>SMF-T2-PUT</code>（ITM）<br />
+              <code>SMF-T2-CALL</code>（OTM）<br />
+              （<i>S</i><sub><i>T</i><sub>2</sub></sub> = <code>144.00</code> &lt; <code>148.00</code>）
+            </td>
+            <td>
+              ・<strong>Step 2a（<code>SMF-T2-PUT</code> 行使）</strong>：買手＝銀行 <code>Party2</code> による Put 行使。原 <code>OptionPayout</code> は <code>payer: Party1, receiver: Party2</code> だが、<strong>Put 行使の方向反転により</strong>、新 FX Forward <code>SMF-T2-FWD</code> の <code>SettlementPayout -&gt; payerReceiver</code> は <strong><code>payer: Party2, receiver: Party1</code></strong> になる（<i>T</i><sub>1</sub> と同一受渡方向）。<br />
+              ・<strong>Step 2b（<code>SMF-T2-CALL</code> 消滅）</strong>：別イベントで <code>Closed / Expired</code>。
+            </td>
+            <td>
+              ・<code>SMF-T2-PUT</code>：<code>Closed / Exercised</code><br />
+              ・<code>SMF-T2-CALL</code>：<code>Closed / Expired</code><br />
+              ・<code>SMF-T2-FWD</code>：<code>Formed</code>（<code>2026-08-19</code> に受渡）<br />
+              ・<code>Qualify_Exercise = True</code>
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Step 3a / 3b</strong><br />期日 <i>T</i><sub>3</sub> 完了<br /><code>2026-09-15</code></td>
+            <td><code>SMF-T3-CALL</code>（ITM）<br /><code>SMF-T3-PUT</code>（OTM）<br />（<i>S</i><sub><i>T</i><sub>3</sub></sub> = <code>150.00</code>）</td>
+            <td>Step 1a / 1b と同じく Call 行使（<code>SMF-T3-FWD</code> 生成、受渡 <code>2026-09-17</code>）と Put 消滅を別イベントで実行。</td>
+            <td>パッケージ内 6 本のオプションがすべて <code>Closed</code> となり、マルチフォワード全体のオプション期間が終了。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>2-3. Step 0：パッケージ約定（Execution / ContractFormation）の構築方法とイベント粒度の選択</h3>
+      <p>
+        Step 0 で同じパッケージに属する 6 本の独立した Option <code>Trade</code> を組成する際、一次ソース（<code>.rosetta</code> および <code>rosetta-source/src/main/java/</code>）には <strong>新規パッケージ約定を一括生成する汎用ビルダー関数（<code>Create_PackageExecutionInstruction</code> 等）や専用 Java ユーティリティは定義されていません</strong>。実務では、アプリケーション側で CDM Java ライブラリの Builder API を使い、以下の標準パーツを組み合わせて構築します。
+      </p>
+      <ol>
+        <li>
+          <strong>共通パッケージ情報の付与（<code>Create_PackageExecutionDetails</code>）</strong>：<br />
+          アプリ側でパッケージ ID（<code>listId</code>）と 6 本分の <code>TradeIdentifier</code> 一覧（<code>componentId (2..*)</code>）を採番し、各レッグの <code>ExecutionInstruction</code> を Builder で構築します。このとき 1 取引分の <code>ExecutionDetails</code> に <code>packageReference</code> を設定する補助関数として <code>Create_PackageExecutionDetails</code>（<code>event-common-func.rosetta:L1965-L1976</code>、Rune コンパイラにより Java 関数クラスとして自動生成）を利用できます（なお <code>.rosetta</code> 内部では既存取引を扱う <code>Create_PairOffInstruction</code>［<code>L1685</code>］と <code>Create_ShapingInstruction</code>［<code>L1728</code>］からのみ呼ばれています）。
+        </li>
+        <li>
+          <strong>イベント実行（<code>Create_BusinessEvent</code> / <code>WorkflowStep</code> 系関数）と <code>packageInformation</code> の補完</strong>：<br />
+          組み立てた <code>Instruction</code> を <code>Create_BusinessEvent</code>（<code>event-common-func.rosetta:L2110-L2142</code>）または <code>Create_ProposedWorkflowStep</code> &rarr; <code>Create_AcceptedWorkflowStepFromInstruction</code>（<code>event-workflow-func.rosetta:L111-L193</code>）へ渡して <code>after: TradeState</code> を生成します。ただし現行の <code>Create_BusinessEvent</code> および <code>Create_AcceptedWorkflowStepFromInstruction</code> は <strong><code>packageInformation</code> を引数・代入対象に含んでいない</strong>ため、イベントレベルで <code>BusinessEvent -&gt; packageInformation</code> を保持したい場合は、返却された <code>BusinessEvent</code> にアプリ側で <code>.toBuilder().setPackageInformation(identifiedList).build()</code> を適用して補完します。
+        </li>
+      </ol>
+
+      <p>
+        また、Step 0 の 6 本の約定を <strong>「① 1 本の <code>BusinessEvent</code>（6 命令）」</strong> にまとめるか、<strong>「② 取引ごとに 6 本の <code>BusinessEvent</code>（各 1 命令）」</strong> へ分けるかは、使用する認定関数（<code>Qualify_*</code>）の前提に応じて次のように選択します。
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24%;">Step 0 のイベント粒度</th>
+            <th style="width: 38%;">構造と Java アプリ側での組み立て</th>
+            <th style="width: 38%;"><code>Qualify_Execution</code> / <code>Qualify_ContractFormation</code> の判定結果</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>方式①：1 本の <code>BusinessEvent</code> に 6 命令を格納</strong></td>
+            <td>
+              1 つの <code>EventInstruction</code> / <code>BusinessEvent</code> に 6 本の <code>Instruction</code>（<code>execution</code> + <code>contractFormation</code>）を並べて 1 回で 6 本の <code>after: TradeState</code> を生成。<code>packageInformation</code> は生成後に補完。
+            </td>
+            <td>
+              ・<code>Qualify_Execution</code>（<code>event-qualification-func.rosetta:L185-L197</code>）：<code>primitiveInstruction only-element</code>（<code>L192</code>）が空になるため <strong><code>False</code></strong>。<br />
+              ・<code>Qualify_ContractFormation</code>（<code>L148-L161</code>）：<code>intent = ContractFormation</code> を設定すれば <code>L161</code> のフォールバック（<code>primitiveInstruction is absent and intent = ContractFormation</code>）により <strong><code>True</code></strong>。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>方式②：取引ごとに 6 本の <code>BusinessEvent</code>（各 1 命令）を発行</strong></td>
+            <td>
+              各レッグを 1 命令の独立した <code>BusinessEvent</code> / <code>WorkflowStep</code> として発行し、全 6 取引の <code>executionDetails -&gt; packageReference</code> に同一の <code>IdentifiedList</code> を持たせてパッケージとして紐づける（FpML 確認書の検証済み出力 <code>pkg-ex02-swap-spread-single-trade-execution-notification.json</code> 等と同じ構成）。
+            </td>
+            <td>
+              ・各イベントで <code>instruction count = 1</code> となるため、<strong>6 本すべてが <code>Qualify_Execution = True</code></strong>（<code>execution</code> のみ・<code>intent</code> 空の場合）および <strong><code>Qualify_ContractFormation = True</code></strong>（<code>execution</code> + <code>contractFormation</code> の場合、<code>L159</code>）を満たす。
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout">
+        <div class="callout-title">§2-3（Step 0：約定時の粒度選択）と §2-4（期日到来時の 2 イベント分離）の関係</div>
+        <p style="margin-bottom: 0;">
+          Step 0（§2-3）は<strong>同種の約定イベント 6 件</strong>を 1 本にまとめるか 6 本に分けるかという設計選択であり、方式①（<code>intent: ContractFormation</code> 付き 1 イベント）と方式②（各 1 命令の 6 イベント）の両方が成立します。一方、次の §2-4（Step 1a / 1b）は<strong>異なる法的・経済的イベントである「ITM レッグの権利行使」と「OTM 対向レッグの権利消滅」</strong>を扱う場面であり、<code>Qualify_Exercise</code> の命令数制約（<code>1</code> または <code>2</code>）と法的意味の分離から、必ず 2 つの <code>BusinessEvent</code> へ分ける点が異なります（両者とも、CDM のイベント認定関数が <code>only-element</code> や命令数一致を厳密に検査する設計である点では共通しています）。
+        </p>
+      </div>
+
+      <h3>2-4. 期日到来時：なぜ「ITM 行使」と「OTM 対向消滅」を 2 つの <code>BusinessEvent</code> に分けるのか</h3>
+      <p>
+        同一期日・同一満期時刻に発生する「Call <i>T</i><sub>1</sub> の行使」と「Put <i>T</i><sub>1</sub> の消滅」を 1 つの <code>BusinessEvent</code>（計 3 命令）にまとめたくなりますが、一次ソース <code>Qualify_Exercise</code>（<code>event-qualification-func.rosetta:L207-L213</code>）の判定式と照合すると、2 イベント分離が必要な理由が明確になります。
+      </p>
+      <ul>
+        <li>
+          <strong><code>Qualify_Exercise</code> の命令数厳密一致（<code>instruction count = 1</code> または <code>2</code>）</strong>：現物行使の認定分岐（<code>L210-L211</code>）は <code>businessEvent -&gt; instruction count = 2</code> を要求します。3 本目の命令（Put <i>T</i><sub>1</sub> の Expiry）を追加すると <code>instruction count = 3</code> となり、<code>Qualify_Exercise</code> が <code>False</code> に落ちます。
+        </li>
+        <li>
+          <strong>NDO 差金決済型でも同様</strong>：NDO 差金行使の認定分岐（<code>L208-L209</code>）は <code>businessEvent -&gt; instruction count = 1</code>（<code>quantityChange</code> + <code>transfer</code>）を要求するため、Put <i>T</i><sub>1</sub> の Expiry 命令を同じイベントに混ぜると <code>instruction count = 2</code>（<code>execution</code> 不在）となりやはり <code>Qualify_Exercise = False</code> となります。
+        </li>
+        <li>
+          <strong>法的・監査上の分離</strong>：Call <i>T</i><sub>1</sub> と Put <i>T</i><sub>1</sub> は権利保有者（行使通知の発信者）が逆転しているため、行使イベント（<code>ClosedStateEnum -&gt; Exercised</code>）と消滅イベント（<code>ClosedStateEnum -&gt; Expired</code>）を分けることで、各取引の UTI 単位のライフサイクル履歴・規制報告（EMIR / CFTC 等）とも整合します。
+        </li>
+      </ul>
+
+      <h3>2-5. 具体 JSON 例：パターン C 期日 <i>T</i><sub>1</sub> のイベント①（Call 行使）とイベント②（Put 消滅）</h3>
+      <div class="code-header">
+        <span>パターン C 期日 T1：Event 1（SMF-T1-CALL の OptionExercise・2 命令）＆ Event 2（SMF-T1-PUT の Expiry・1 命令）</span>
+      </div>
+      <pre><code><span class="cm">// ===== Event 1：期日 T1 Call レッグ権利行使（Qualify_Exercise = True）=====</span>
+{
+  "intent": <span class="st">"OptionExercise"</span>,                          <span class="cm">// event-common-enum.rosetta:L44</span>
+  "eventDate": <span class="st">"2026-07-15"</span>,
+  "effectiveDate": <span class="st">"2026-07-15"</span>,
+  "instruction": [
+    {                                                 <span class="cm">// 命令①：SMF-T1-CALL を残高 0・Exercised で閉鎖</span>
+      "before": { <span class="mt">"@ref:external"</span>: <span class="st">"ts-smf-t1-call-formed"</span> },
+      "primitiveInstruction": {
+        "quantityChange": {
+          "change": [ { "quantity": { "value": 0, "unit": { "currency": { "@data": <span class="st">"USD"</span> } } } } ],
+          "direction": <span class="st">"Replace"</span>
+        }
+      }
+    },
+    {                                                 <span class="cm">// 命令②：Replacement FX Forward（SMF-T1-FWD）を生成</span>
+      "primitiveInstruction": {
+        "execution": {
+          "product": {
+            "economicTerms": {
+              "payout": [ {
+                "@type": <span class="st">"cdm.product.common.settlement.SettlementPayout"</span>,
+                "payerReceiver": {
+                  "payer": <span class="st">"Party2"</span>,                  <span class="cm">// Call 行使のため維持（銀行 Party2 -&gt; 顧客 Party1 へ USD 引渡）</span>
+                  "receiver": <span class="st">"Party1"</span>
+                },
+                "priceQuantity": { "quantitySchedule": { <span class="mt">"@ref:scoped"</span>: <span class="st">"quantity-1"</span> } },
+                "settlementTerms": { "settlementDate": { "valueDate": <span class="st">"2026-07-17"</span> } },
+                "underlier": { "@type": <span class="st">"cdm.observable.asset.Observable"</span>, <span class="mt">"@ref:scoped"</span>: <span class="st">"observable-1"</span> }
+              } ]
+            }
+          },
+          "priceQuantity": [ {
+            "price": [ {
+              "value": 148.00,                        <span class="cm">// OptionStrike から FX Forward の約定レートへ統合</span>
+              "unit": { "currency": { "@data": <span class="st">"JPY"</span> } },
+              "perUnitOf": { "currency": { "@data": <span class="st">"USD"</span> } },
+              "priceType": <span class="st">"ExchangeRate"</span>,
+              "derivedQuantity": { "value": 148000000, "unit": { "currency": { "@data": <span class="st">"JPY"</span> } } }
+            } ],
+            "quantity": { <span class="mt">"@key:scoped"</span>: <span class="st">"quantity-1"</span>, "value": 1000000, "unit": { "currency": { "@data": <span class="st">"USD"</span> } } },
+            "observable": { <span class="mt">"@key:scoped"</span>: <span class="st">"observable-1"</span>, "@data": { "@type": <span class="st">"cdm.base.staticdata.asset.common.Cash"</span>, "assetType": <span class="st">"Cash"</span>, "identifier": [ { "identifier": { "@data": <span class="st">"USD"</span> }, "identifierType": <span class="st">"CurrencyCode"</span> } ] } }
+          } ],
+          "counterparty": [ { "role": <span class="st">"Party1"</span>, "partyReference": { <span class="mt">"@ref:external"</span>: <span class="st">"customer"</span> } },
+                            { "role": <span class="st">"Party2"</span>, "partyReference": { <span class="mt">"@ref:external"</span>: <span class="st">"bank"</span> } } ],
+          "partyRoles": [ { "partyReference": { <span class="mt">"@ref:external"</span>: <span class="st">"customer"</span> }, "role": <span class="st">"Buyer"</span> },
+                          { "partyReference": { <span class="mt">"@ref:external"</span>: <span class="st">"bank"</span> }, "role": <span class="st">"Seller"</span> } ],
+          "executionDetails": {
+            "executionType": <span class="st">"OffFacility"</span>            <span class="cm">// ★ 元の packageReference は付けない（condition PackageTrade 違反防止）</span>
+          },
+          "tradeDate": <span class="st">"2026-07-15"</span>,
+          "tradeIdentifier": [ { "assignedIdentifier": [ { "identifier": { "@data": <span class="st">"SMF-T1-FWD"</span> } } ] } ]
+        },
+        "contractFormation": {}
+      }
+    }
+  ]
+}
+
+<span class="cm">// ===== Event 2：期日 T1 Put レッグ権利消滅（OTM Expiry・別個の BusinessEvent）=====</span>
+{
+  "eventDate": <span class="st">"2026-07-15"</span>,                          <span class="cm">// intent は空（OptionExercise は設定しない）</span>
+  "effectiveDate": <span class="st">"2026-07-15"</span>,
+  "instruction": [
+    {
+      "before": { <span class="mt">"@ref:external"</span>: <span class="st">"ts-smf-t1-put-formed"</span> },
+      "primitiveInstruction": {
+        "quantityChange": {
+          "change": [ { "quantity": { "value": 0, "unit": { "currency": { "@data": <span class="st">"USD"</span> } } } } ],
+          "direction": <span class="st">"Replace"</span>
+        }
+      }
+    }
+  ]
+  <span class="cm">// 実行後の after[0] -&gt; state -&gt; closedState は { state: "Expired", activityDate: "2026-07-15" } へ補完</span>
+}</code></pre>
+
+      <div class="callout">
+        <div class="callout-title">設計レビューのチェックポイント：Replacement FX Forward に <code>packageReference</code> を付けない理由</div>
+        <p style="margin-bottom: 0;">
+          <code>Trade -&gt; condition PackageTrade</code>（<code>event-common-type.rosetta:L316-L318</code>）は、<code>executionDetails -&gt; packageReference</code> が存在する場合に、その <code>componentId -&gt; assignedIdentifier</code> のリストに <strong>当該 <code>Trade</code> 自身の <code>tradeIdentifier -&gt; assignedIdentifier</code> が含まれていること</strong> を要求します。権利行使で新規発生する <code>SMF-T1-FWD</code> は約定時パッケージ（6 本のオプション）の構成要素ではないため、元の <code>packageReference</code> を複製してはいけません。元オプションとの紐づけは、行使イベントの <code>BusinessEvent</code>（<code>instruction[0] -&gt; before</code> と <code>after[1]</code> の同一イベント収録）および <code>WorkflowStep -&gt; previousWorkflowStep</code>（<code>event-workflow-type.rosetta:L46-L47</code>）のイベント系譜で追跡します。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 3: Pattern A (Single Trade with 2N OptionPayouts) -->
+    <section>
+      <h2>3. 単一契約管理（パターン A）：単一 <code>Trade</code>・2<i>N</i> 個 <code>OptionPayout</code> のライフサイクル設計</h2>
+      <p>
+        顧客向けタームシートや確認書が「1 本の複合デリバティブ契約（単一の <code>tradeIdentifier</code>）」として締結されており、システム上も 1 つの <code>Trade</code> の中に 2<i>N</i>（= 6）個の <code>OptionPayout</code> を保持したい場合（パターン A）は、各期日到来時に <strong>原 <code>Trade</code> の該当期日分だけを部分行使（Partial Exercise）しつつ、残存期日を <code>Formed</code> のまま維持する設計</strong> が求められます。
+      </p>
+
+      <h3>3-1. パターン A 専用：トップダウン型階層＆一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の 4 つの層をクリックし、単一 <code>Trade</code> 内に複数の <code>OptionPayout</code> を持つパターン A で、期日別の残高更新・閉鎖・認定がどう動作するかを一次ソースで確認してください。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="a-tradelot-split">
+            <span class="node-level">Layer 1 · Lot Separation</span>
+            <span class="node-name">TradeLot / lotIdentifier</span>
+            <span class="node-ja">単一 Trade 内で期日・レッグ別ロットを分離</span>
+          </button>
+          <div class="tree-arrow">↓ <code>Create_QuantityChange</code> の対象特定と閉鎖判定</div>
+
+          <button class="tree-node-btn" data-node="a-qty-change">
+            <span class="node-level">Layer 2 · Selective Quantity Change</span>
+            <span class="node-name">Create_QuantityChange / FilterTradeLot</span>
+            <span class="node-ja">対象ロットのみ更新と <code>all = 0</code> による最終閉鎖</span>
+          </button>
+          <div class="tree-arrow">↓ 単一 <code>TradeLot</code> にした場合の落とし穴</div>
+
+          <button class="tree-node-btn" data-node="a-unit-overwrite">
+            <span class="node-level">Layer 3 · Single-Lot Risk</span>
+            <span class="node-name">UpdateAmountForEachMatchingQuantity</span>
+            <span class="node-ja">通貨単位一致による全期日一括上書きリスク</span>
+          </button>
+          <div class="tree-arrow">↓ <code>Create_Exercise</code> と <code>QuantityDecreased*</code> の境界</div>
+
+          <button class="tree-node-btn" data-node="a-only-element-boundary">
+            <span class="node-level">Layer 4 · Function Boundaries</span>
+            <span class="node-name">Create_Exercise / QuantityDecreased</span>
+            <span class="node-ja"><code>exerciseOption</code> 必須性・全量複製・認定関数の挙動</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">パターン A 実務の要点</button>
+          </div>
+
+          <!-- A Node 1 -->
+          <div class="node-detail-card" data-node-content="a-tradelot-split" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>product-template-type.rosetta (L317-L324) &amp; event-common-type.rosetta (L165-L169)</span>
+              </div>
+              <pre><code><span class="cm">// TradableProduct -&gt; tradeLot (1..*) &amp; TradeLot (product-template-type.rosetta:L317-L324)</span>
+<span class="kw">type</span> <span class="ty">TradeLot</span>:
+    lotIdentifier <span class="ty">Identifier</span> (0..*)         <span class="cm">// ロット識別子（例：LOT-T1-CALL, LOT-T1-PUT）</span>
+    priceQuantity <span class="ty">PriceQuantity</span> (1..*)      <span class="cm">// 該当ロットに属する価格・数量のみ格納</span>
+
+<span class="cm">// QuantityChangeInstruction (event-common-type.rosetta:L165-L169)</span>
+<span class="kw">type</span> <span class="ty">QuantityChangeInstruction</span>:
+    change <span class="ty">PriceQuantity</span> (1..*)
+    direction <span class="ty">QuantityChangeDirectionEnum</span> (1..1)
+    lotIdentifier <span class="ty">Identifier</span> (0..*)         <span class="cm">// 複数 TradeLot がある場合の更新対象指定（必須運用）</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                パターン A では、単一 <code>Trade</code> 内の <code>tradeLot (1..*)</code> を <strong>期日別（対称 1:1 型なら 3 ロット）またはレッグ別（レシオ型・レンジ型なら 6 ロット）に分離</strong>し、それぞれへ一意の <code>lotIdentifier</code> を割り当てます。
+              </p>
+              <ul>
+                <li><strong><code>OptionPayout</code> との紐づけ</strong>：各 <code>OptionPayout</code> は対応する <code>TradeLot</code> 内の <code>@key:scoped</code>（<code>quantity-t1-call</code> 等）を <code>@ref:scoped</code> で参照します。</li>
+                <li><strong>期日別減額の土台</strong>：<code>QuantityChangeInstruction -&gt; lotIdentifier</code> を使うことで、単一 <code>Trade</code> 内の特定期日・特定レッグだけをピンポイントで減額・ゼロ化できます。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- A Node 2 -->
+          <div class="node-detail-card" data-node-content="a-qty-change" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-func.rosetta (L974-L1020) &amp; product-template-func.rosetta (L13-L45)</span>
+              </div>
+              <pre><code><span class="cm">// Create_QuantityChange (event-common-func.rosetta:L974-L1020)</span>
+<span class="kw">alias</span> tradeLotExists: FilterTradeLot(trade -&gt; tradeLot, instruction -&gt; lotIdentifier) exists
+<span class="kw">alias</span> tradeLot:
+    <span class="kw">if</span> tradeLotExists <span class="kw">then</span> FilterTradeLot(trade -&gt; tradeLot, instruction -&gt; lotIdentifier)
+    <span class="kw">else</span> trade -&gt; tradeLot only-element
+<span class="kw">alias</span> newTradeLots:
+    ReplaceTradeLot(trade -&gt; tradeLot, TradeLot { lotIdentifier: ..., priceQuantity: newPriceQuantity })
+...
+<span class="kw">set</span> quantityChange -&gt; state -&gt; positionState:
+    <span class="kw">if</span> newTradeLots -&gt; priceQuantity -&gt; quantity -&gt; value all = 0
+    <span class="kw">then</span> <span class="ty">PositionStatusEnum</span> -&gt; Closed</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>FilterTradeLot</code>（<code>product-template-func.rosetta:L13-L20</code>）と <code>ReplaceTradeLot</code>（<code>L32-L45</code>）により、指定された <code>lotIdentifier</code> の <code>TradeLot</code> だけが更新されます。
+              </p>
+              <ul>
+                <li><strong>未到来期日の自動保護</strong>：期日 <i>T</i><sub>1</sub> で <code>LOT-T1-CALL</code> を <code>0 USD</code> にしても、<code>LOT-T2-*</code>・<code>LOT-T3-*</code> が 0 より大きいため <code>all = 0</code> は <code>False</code> となり、単一 <code>Trade</code> は <code>Formed</code> のまま継続します。</li>
+                <li><strong>最終期日 <i>T</i><sub>3</sub> での閉鎖</strong>：最終期日で全 <code>TradeLot</code> の数量が <code>0</code> になった瞬間にのみ <code>all = 0</code> が <code>True</code> となり、<code>positionState: Closed</code> へ遷移します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- A Node 3 -->
+          <div class="node-detail-card" data-node-content="a-unit-overwrite" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>product-common-settlement-func.rosetta (L8-L38, L111-L125)</span>
+              </div>
+              <pre><code><span class="cm">// UpdateAmountForEachMatchingQuantity (product-common-settlement-func.rosetta:L16-L38)</span>
+<span class="kw">add</span> updatedPriceQuantity:
+    priceQuantityList extract priceQuantity [
+        PriceQuantity {
+            quantity: priceQuantity -&gt; quantity extract
+                UpdateQuantityAmountForEachMatchingQuantity(item, change, direction), ...
+        }
+    ]
+
+<span class="cm">// UpdateQuantityAmountForEachMatchingQuantity (L121-L124): 通貨単位一致のみで全要素を更新</span>
+<span class="kw">alias</span> changeMatching:
+    SplitQuantityChange(change)
+        filter UnitEquals(item -&gt; quantity only-element -&gt; unit, quantity -&gt; unit)
+        then first</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                パターン A でマルチ <code>TradeLot</code> 分離が必須となる直接の根拠が、この関数仕様です。
+              </p>
+              <ul>
+                <li><strong>通貨単位（<code>USD</code>）一致で全要素を一括更新</strong>：単一の <code>tradeLot[0]</code> 内に 6 期日分の <code>PriceQuantity</code> を並べると、すべて通貨単位が <code>USD</code> であるため、期日 <i>T</i><sub>1</sub> の <code>Replace, 0 USD</code> が <strong><i>T</i><sub>2</sub>・<i>T</i><sub>3</sub> の元本まで一斉に <code>0 USD</code> へ上書き</strong> してしまいます。</li>
+                <li><strong>結果</strong>：単一 <code>TradeLot</code> のまま <code>Create_QuantityChange</code> を呼ぶと、<i>T</i><sub>1</sub> の時点で取引全体が意図せず <code>Closed</code> になります。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- A Node 4 -->
+          <div class="node-detail-card" data-node-content="a-only-element-boundary" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-func.rosetta (L42-L79, L505-L553)</span>
+              </div>
+              <pre><code><span class="cm">// Create_Exercise (event-common-func.rosetta:L505-L510, L533, L545-L546)</span>
+<span class="kw">alias</span> optionPayout:
+    <span class="kw">if</span> exerciseInstruction -&gt; exerciseOption exists
+    <span class="kw">then</span> exerciseInstruction -&gt; exerciseOption <span class="kw">as</span> <span class="ty">OptionPayout</span>
+    <span class="kw">else</span> originalTrade -&gt; trade -&gt; product -&gt; economicTerms -&gt; payout only-element <span class="kw">as</span> <span class="ty">OptionPayout</span>
+...
+priceQuantity: originalTrade -&gt; trade -&gt; tradeLot only-element -&gt; priceQuantity  <span class="cm">// ★ L533</span>
+
+<span class="cm">// QuantityDecreased / QuantityDecreasedToZero (event-common-func.rosetta:L54, L60, L75)</span>
+CompareTradeLot(item -&gt; trade -&gt; tradeLot only-element, CompareOp -&gt; LessThan,
+                before -&gt; trade -&gt; tradeLot only-element)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                パターン A では、<code>only-element</code> を使う 2 種類の標準関数との境界を押さえておく必要があります。
+              </p>
+              <ul>
+                <li><strong><code>Create_Exercise</code> の制約</strong>：<code>exerciseOption</code> を省略すると <code>payout only-element</code> が空になりエラーとなります。さらに <code>L533</code> が <code>tradeLot only-element -&gt; priceQuantity</code> を丸ごと複製するため、マルチ <code>TradeLot</code> では空・単一 <code>TradeLot</code> では全期日分が混入します（2 命令構成 <code>quantityChange</code> + <code>execution</code> を使います）。</li>
+                <li><strong>イベント認定の非対称性</strong>：マルチ <code>TradeLot</code> 構成では、<code>Qualify_Exercise</code> は <code>True</code> となる一方（<code>QuantityDecreased*</code> を呼ばないため）、<code>tradeLot only-element</code> に依存する <code>Qualify_PartialTermination</code> / <code>Qualify_Termination</code> は <code>False</code> になります。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <h3>3-2. 推奨設計：<code>TradeLot</code> を期日別（またはレッグ別）に分離し <code>lotIdentifier</code> で個別減額する</h3>
+      <p>
+        パターン A を <code>Create_QuantityChange</code>（<code>event-common-func.rosetta:L964-L1020</code>）の一次ソース仕様に適合させるには、6 期日分すべての <code>PriceQuantity</code> を単一の <code>tradeLot[0]</code> に詰め込むのではなく、<strong><code>Trade -&gt; tradeLot (1..*)</code>（<code>product-template-type.rosetta:L317-L324</code>）を期日単位（対称 1:1 型なら 3 ロット、レシオ型・レンジ型ならレッグ別 6 ロット）に分け、各ロットに一意の <code>lotIdentifier</code> を付与する構成</strong>が推奨されます。
+      </p>
+      <ol>
+        <li>
+          <strong>対称 1:1 型（フラット / ステップ・ストライクで同一期日の Call・Put の数量とストライクが一致）</strong>：<br />
+          期日ごとに 3 つの <code>TradeLot</code>（<code>LOT-T1</code>・<code>LOT-T2</code>・<code>LOT-T3</code>）を設け、<code>opt-t1-call</code> と <code>opt-t1-put</code> の双方から <code>LOT-T1</code> 内の <code>@key:scoped: "quantity-t1"</code> を参照します。期日 <i>T</i><sub>1</sub> の Call 行使時に <code>QuantityChangeInstruction</code> へ <code>lotIdentifier: ["LOT-T1"]</code>・<code>Replace, 0 USD</code> を指定すると、<code>FilterTradeLot</code>（<code>product-template-func.rosetta:L13-L20</code>）と <code>ReplaceTradeLot</code>（<code>L32-L45</code>）により <strong><code>LOT-T1</code> だけが <code>0 USD</code> に更新</strong> され、<code>LOT-T2</code>・<code>LOT-T3</code>（各 <code>1,000,000 USD</code>）は無傷のまま保持されます。しかも同一期日の Call・Put が <code>LOT-T1</code> を共有しているため、Call 行使と同時に Put <i>T</i><sub>1</sub> の参照残高も整合的に <code>0</code> になります。
+        </li>
+        <li>
+          <strong>非対称型（レシオ 1:2 型・レンジ・フォワード型：同一期日の Call と Put で元本または対価金額が異なる）</strong>：<br />
+          レッグ別に 6 つの <code>TradeLot</code>（<code>LOT-T1-CALL</code>［<code>1M USD</code>］、<code>LOT-T1-PUT</code>［<code>2M USD</code>］、&hellip;）を分離します。期日 <i>T</i><sub>1</sub> で Call が ITM の場合は、<strong>イベント①（<code>OptionExercise</code>）</strong>で <code>LOT-T1-CALL</code> を <code>0 USD</code> にして <code>1M USD</code> の Replacement FX Forward を生成し、<strong>イベント②（対向レッグ消滅）</strong>で <code>LOT-T1-PUT</code>（<code>2M USD</code>）を <code>0 USD</code> へ減額します。逆に期日 <i>T</i><sub>2</sub> で Put が ITM の場合は、<code>LOT-T2-PUT</code> を <code>0 USD</code> にして <strong>2 倍元本（<code>2M USD</code> / <code>296M JPY</code>、<code>payer: Party2, receiver: Party1</code> へ方向反転）</strong> の Replacement FX Forward を生成し、別イベントで <code>LOT-T2-CALL</code>（<code>1M USD</code>）を <code>0 USD</code> にします。
+        </li>
+        <li>
+          <strong>最終期日 <i>T</i><sub>3</sub> での自動閉鎖判定</strong>：<br />
+          <code>Create_QuantityChange</code>（<code>event-common-func.rosetta:L1017-L1019</code>）の閉鎖条件は <code>if newTradeLots -&gt; priceQuantity -&gt; quantity -&gt; value all = 0 then PositionStatusEnum -&gt; Closed</code> です。したがって、<i>T</i><sub>1</sub>・<i>T</i><sub>2</sub> 時点では残存ロット（<i>T</i><sub>2</sub>・<i>T</i><sub>3</sub>）の数量が正のため <code>positionState</code> は <code>Closed</code> にならず <strong>単一 <code>Trade</code> が <code>Formed</code> のまま継続</strong> し、最終期日 <i>T</i><sub>3</sub> で全ロットの数量が <code>0</code> になった時点で初めて全体が <code>Closed</code> へ遷移します。
+        </li>
+      </ol>
+
+      <h3>3-3. 行使・消滅済み <code>OptionPayout</code> を残すか、<code>TermsChange</code> で除去するか</h3>
+      <p>
+        パターン A では、期日 <i>T</i><sub>1</sub> の行使・消滅後に <code>product -&gt; economicTerms -&gt; payout</code> 配列内の <code>opt-t1-call</code> / <code>opt-t1-put</code> をどう扱うかに 2 つの運用方針があります。
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24%;">運用方針</th>
+            <th style="width: 38%;">データ構造と命令の組み立て</th>
+            <th style="width: 38%;">利点・注意点（一次ソース整合）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>方針①：<code>payout</code> 配列を不変保持（推奨）</strong></td>
+            <td><code>product</code> は書き換えず、該当期日の <code>TradeLot</code>（<code>LOT-T1-*</code>）の数量だけを <code>0</code> に更新する（<code>quantityChange</code> のみ）。</td>
+            <td>
+              ・当初契約の全期日条件（監査証跡）が <code>Trade</code> 内に保存される。<br />
+              ・<code>TermsChange</code> が不要で、残高 <code>0</code> の <code>TradeLot</code> を参照する <code>OptionPayout</code> として「完了済み」を判別できる。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>方針②：<code>TermsChange</code> で完了期日の <code>OptionPayout</code> を除去</strong></td>
+            <td>命令①の <code>primitiveInstruction</code> に <code>quantityChange</code> と <code>termsChange</code>（残存 4 個の <code>OptionPayout</code> だけを残した <code>NonTransferableProduct</code>）を併用し、命令②に <code>execution</code> を置く。</td>
+            <td>
+              ・<code>Qualify_Exercise</code> 第 2 分岐（<code>event-qualification-func.rosetta:L210-L211</code>）は <code>quantityChange exists and execution exists</code>（<code>only exists</code> ではない）ため、<code>termsChange</code> を併用しても <strong><code>Qualify_Exercise = True</code> を維持</strong> する。<br />
+              ・ただし、<code>Trade</code> 自体から過去期日の契約条件が消え、さらに <code>@ref:scoped</code> の参照先整合を都度再構築する必要がある。
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>3-4. 具体 JSON 例：パターン A（マルチ <code>TradeLot</code> 構成）における期日 <i>T</i><sub>1</sub> の一部行使</h3>
+      <div class="code-header">
+        <span>パターン A（6 TradeLot 分離・レシオ/レンジ対応可）における期日 T1 Call 行使の BusinessEvent 抜粋</span>
+      </div>
+      <pre><code>{
+  "intent": <span class="st">"OptionExercise"</span>,
+  "eventDate": <span class="st">"2026-07-15"</span>,
+  "effectiveDate": <span class="st">"2026-07-15"</span>,
+  "instruction": [
+    {                                                 <span class="cm">// 命令①：単一 Trade の LOT-T1-CALL のみ 0 USD へ減額（T2・T3 ロットは維持）</span>
+      "before": { <span class="mt">"@ref:external"</span>: <span class="st">"ts-smf-single-trade-formed"</span> },
+      "primitiveInstruction": {
+        "quantityChange": {
+          "lotIdentifier": [ {                        <span class="cm">// ★ FilterTradeLot で対象ロットをピンポイント特定</span>
+            "issuer": { "@data": <span class="st">"BANK-LEI"</span> },
+            "assignedIdentifier": [ { "identifier": { "@data": <span class="st">"LOT-T1-CALL"</span> } } ]
+          } ],
+          "change": [ {
+            "quantity": { "value": 0, "unit": { "currency": { "@data": <span class="st">"USD"</span> } } }
+          } ],
+          "direction": <span class="st">"Replace"</span>
+        }
+      }
+    },
+    {                                                 <span class="cm">// 命令②：期日 T1 分（1M USD / 148M JPY）の Replacement FX Forward を生成</span>
+      "primitiveInstruction": {
+        "execution": {
+          "product": {
+            "economicTerms": {
+              "payout": [ {
+                "@type": <span class="st">"cdm.product.common.settlement.SettlementPayout"</span>,
+                "payerReceiver": { "payer": <span class="st">"Party2"</span>, "receiver": <span class="st">"Party1"</span> },
+                "priceQuantity": { "quantitySchedule": { <span class="mt">"@ref:scoped"</span>: <span class="st">"quantity-1"</span> } },
+                "settlementTerms": { "settlementDate": { "valueDate": <span class="st">"2026-07-17"</span> } },
+                "underlier": { "@type": <span class="st">"cdm.observable.asset.Observable"</span>, <span class="mt">"@ref:scoped"</span>: <span class="st">"observable-1"</span> }
+              } ]
+            }
+          },
+          "priceQuantity": [ {
+            "price": [ {
+              "value": 148.00, "unit": { "currency": { "@data": <span class="st">"JPY"</span> } },
+              "perUnitOf": { "currency": { "@data": <span class="st">"USD"</span> } }, "priceType": <span class="st">"ExchangeRate"</span>,
+              "derivedQuantity": { "value": 148000000, "unit": { "currency": { "@data": <span class="st">"JPY"</span> } } }
+            } ],
+            "quantity": { <span class="mt">"@key:scoped"</span>: <span class="st">"quantity-1"</span>, "value": 1000000, "unit": { "currency": { "@data": <span class="st">"USD"</span> } } },
+            "observable": { <span class="mt">"@key:scoped"</span>: <span class="st">"observable-1"</span>, "@data": { "@type": <span class="st">"cdm.base.staticdata.asset.common.Cash"</span>, "assetType": <span class="st">"Cash"</span>, "identifier": [ { "identifier": { "@data": <span class="st">"USD"</span> }, "identifierType": <span class="st">"CurrencyCode"</span> } ] } }
+          } ],
+          "counterparty": [ { "role": <span class="st">"Party1"</span>, "partyReference": { <span class="mt">"@ref:external"</span>: <span class="st">"customer"</span> } },
+                            { "role": <span class="st">"Party2"</span>, "partyReference": { <span class="mt">"@ref:external"</span>: <span class="st">"bank"</span> } } ],
+          "partyRoles": [ { "partyReference": { <span class="mt">"@ref:external"</span>: <span class="st">"customer"</span> }, "role": <span class="st">"Buyer"</span> },
+                          { "partyReference": { <span class="mt">"@ref:external"</span>: <span class="st">"bank"</span> }, "role": <span class="st">"Seller"</span> } ],
+          "executionDetails": { "executionType": <span class="st">"OffFacility"</span> },
+          "tradeDate": <span class="st">"2026-07-15"</span>,
+          "tradeIdentifier": [ { "assignedIdentifier": [ { "identifier": { "@data": <span class="st">"SMF-SINGLE-T1-FWD"</span> } } ] } ]
+        },
+        "contractFormation": {}
+      }
+    }
+  ]
+}</code></pre>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">⚠️ 一次ソース確認：パターン A で陥りやすい 3 つの制約・ギャップ</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>① 単一 <code>TradeLot</code> での通貨単位一括上書き</strong>：<code>UpdateAmountForEachMatchingQuantity</code>（<code>product-common-settlement-func.rosetta:L8-L38</code>）および <code>UpdateQuantityAmountForEachMatchingQuantity</code>（<code>L111-L147</code>）は、<code>tradeLot -&gt; priceQuantity</code> 配列の全要素に対し <code>UnitEquals(unit, unit)</code>（<code>L123</code>）だけで一致判定を行います（<code>FilterChangePriceQuantity</code> の呼び出しも <code>L24, L31</code> でコメントアウトされており、仮に有効化しても全期日が同一通貨 <code>USD</code> です）。したがって 6 個の <code>PriceQuantity</code> を単一 <code>TradeLot</code> に置くと、期日 <i>T</i><sub>1</sub> の <code>Replace, 0 USD</code> で <strong><i>T</i><sub>2</sub>・<i>T</i><sub>3</sub> まで一斉に <code>0 USD</code> に破壊され、取引が強制 <code>Closed</code> になります</strong>。
+          </li>
+          <li>
+            <strong>② <code>Create_Exercise</code> の複数 Payout / マルチ <code>TradeLot</code> 非対応</strong>：<code>Create_Exercise</code>（<code>event-common-func.rosetta:L505-L553</code>）では、<code>exerciseOption</code> を省略すると <code>payout only-element</code> が空になり <code>condition OptionPayoutExists</code> に違反します。また <code>exerciseOption</code> を指定しても、<code>L533</code> が <code>originalTrade -&gt; trade -&gt; tradeLot only-element -&gt; priceQuantity</code> をそのまま Replacement Trade へ複製するため、マルチ <code>TradeLot</code> では空になり、単一 <code>TradeLot</code> では全期日分の <code>priceQuantity</code> が丸ごと新 FX Forward に混入します。そのため、2 命令構成（<code>quantityChange</code> + <code>execution</code>）を使用します。
+          </li>
+          <li>
+            <strong>③ マルチ <code>TradeLot</code> における <code>QuantityDecreased</code> / <code>QuantityDecreasedToZero</code> の <code>only-element</code> 制約</strong>：<code>event-common-func.rosetta:L42-L79</code> の <code>QuantityDecreased</code> および <code>QuantityDecreasedToZero</code> は内部で <code>trade -&gt; tradeLot only-element</code>（<code>L54, L60, L75, L92</code>）を使用しています。そのためマルチ <code>TradeLot</code> 構成では、<strong><code>Qualify_Exercise</code> は <code>True</code> になる一方（<code>QuantityDecreased</code> を呼ばないため）、対向レッグ消滅や期中一部解約に対する <code>Qualify_PartialTermination</code> / <code>Qualify_Termination</code> は <code>False</code> になる</strong>点に留意してください。
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 4: Pattern B (CalculationSchedule / datedValue) -->
+    <section>
+      <h2>4. 集約スケジュール型（パターン B）：Call × 1 + Put × 1 + <code>CalculationSchedule</code> / <code>datedValue</code> のライフサイクル検証</h2>
+      <p>
+        Lesson 0008 で確認したとおり、パターン B（単一 <code>Trade</code> 内に Call 用 <code>OptionPayout</code> 1 個と Put 用 <code>OptionPayout</code> 1 個のみを置き、<code>CalculationSchedule</code> や <code>datedValue</code> で複数期日を表現する設計）は、<strong>全期日で単一ストライク <i>K</i> を共有するフラット型にのみ適用可能</strong>です。この制約のもとで、使用する一次ソースとライフサイクル遷移を検証します。
+      </p>
+
+      <h3>4-1. パターン B 専用：トップダウン型階層＆一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の 3 つの層をクリックし、パターン B（2 個の <code>OptionPayout</code> 集約）の適用条件・複数回行使・ステップダウン <code>datedValue</code> の制約を一次ソースで確認してください。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="b-price-constraint">
+            <span class="node-level">Layer 1 · Flat-Strike Precondition</span>
+            <span class="node-name">OptionStrike / Price (AmountOnlyExists)</span>
+            <span class="node-ja">単一ストライク固定（ステップ価格不可）の前提</span>
+          </button>
+          <div class="tree-arrow">↓ 複数期日の権利行使条件</div>
+
+          <button class="tree-node-btn" data-node="b-bermuda-multiple">
+            <span class="node-level">Layer 2 · Multiple Exercise Terms</span>
+            <span class="node-name">BermudaExercise / MultipleExercise</span>
+            <span class="node-ja">1 つの OptionPayout に対する期日別部分行使</span>
+          </button>
+          <div class="tree-arrow">↓ ステップダウン <code>datedValue</code> 更新時の制約</div>
+
+          <button class="tree-node-btn" data-node="b-dated-value-update">
+            <span class="node-level">Layer 3 · DatedValue Update Boundary</span>
+            <span class="node-name">UpdateNonNegativeDatedValues</span>
+            <span class="node-ja">効力日以降の一括更新とベース値閉鎖判定の不整合</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">パターン B 実務の要点</button>
+          </div>
+
+          <!-- B Node 1 -->
+          <div class="node-detail-card" data-node-content="b-price-constraint" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>product-template-type.rosetta (L684-L686) &amp; observable-asset-type.rosetta (L204-L207)</span>
+              </div>
+              <pre><code><span class="cm">// OptionStrike (product-template-type.rosetta:L684-L686)</span>
+<span class="kw">type</span> <span class="ty">OptionStrike</span>:
+    strikePrice <span class="ty">Price</span> (0..1)                <span class="cm">// PriceSchedule ではなく単一値専用の Price 型</span>
+
+<span class="cm">// Price (observable-asset-type.rosetta:L204-L207)</span>
+<span class="kw">type</span> <span class="ty">Price</span> <span class="kw">extends</span> <span class="ty">PriceSchedule</span>:
+    <span class="cd">condition</span> AmountOnlyExists:
+        value exists <span class="kw">and</span> datedValue is absent</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                パターン B が対象とできる商品の範囲は、<code>OptionStrike -&gt; strikePrice</code> の型定義から厳格に制限されます。
+              </p>
+              <ul>
+                <li><strong>ステップ・ストライク不可</strong>：<code>Price</code> 型は <code>condition AmountOnlyExists</code> により <code>datedValue</code>（期日別ステップ値）を禁止しています。そのため、期日ごとにストライクが変わる商品ではパターン B 自体を採れず、パターン C またはパターン A を選択します。</li>
+                <li><strong>単一ストライク・フラット型専用</strong>：全 3 期日で同一の <i>K</i> = <code>148.00 JPY/USD</code> を共有する場合にのみ、Call 1 個＋Put 1 個の集約構造が成立します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- B Node 2 -->
+          <div class="node-detail-card" data-node-content="b-bermuda-multiple" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>product-template-type.rosetta (L759-L764, L826-L852)</span>
+              </div>
+              <pre><code><span class="cm">// ExerciseTerms -&gt; condition BermudaExercise (product-template-type.rosetta:L759-L764)</span>
+<span class="cd">condition</span> BermudaExercise:
+    <span class="kw">if</span> style = <span class="ty">OptionExerciseStyleEnum</span> -&gt; Bermuda
+    <span class="kw">then</span> exerciseDates exists <span class="kw">and</span> earliestExerciseTime exists
+        <span class="kw">and</span> partialExercise is absent <span class="kw">and</span> exerciseFee is absent
+
+<span class="cm">// MultipleExercise extends PartialExercise (L826-L852)</span>
+<span class="kw">type</span> <span class="ty">MultipleExercise</span> <span class="kw">extends</span> <span class="ty">PartialExercise</span>:
+    maximumNotionalAmount number (0..1)
+    maximumNumberOfOptions int (0..1)
+    <span class="cm">// 継承: minimumNotionalAmount, integralMultipleAmount 等</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                1 つの <code>OptionPayout</code> に対して複数期日（<i>T</i><sub>1</sub>・<i>T</i><sub>2</sub>・<i>T</i><sub>3</sub>）にわたり順次権利行使を行うため、<code>ExerciseTerms</code> に <code>style: Bermuda</code> と <code>multipleExercise</code> を設定します。
+              </p>
+              <ul>
+                <li><strong><code>partialExercise</code> との排他</strong>：<code>condition BermudaExercise</code> により、バミューダ型で <code>partialExercise</code> は禁止され、代わりに <code>multipleExercise</code>（1 回あたりの最小／最大行使額 <code>1,000,000 USD</code>）を指定します。</li>
+                <li><strong>残存総額の減額運用</strong>：単一 <code>TradeLot</code> の残存総額を <code>3M &rarr; 2M &rarr; 1M &rarr; 0 USD</code> と順次減額しつつ、各期日の <code>OptionExercise</code>（2 命令）で <code>1M USD</code> の Replacement FX Forward を生成します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- B Node 3 -->
+          <div class="node-detail-card" data-node-content="b-dated-value-update" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>base-math-func.rosetta (L191-L208) &amp; event-common-func.rosetta (L1017-L1019)</span>
+              </div>
+              <pre><code><span class="cm">// UpdateNonNegativeDatedValues (base-math-func.rosetta:L191-L208)</span>
+<span class="kw">func</span> UpdateNonNegativeDatedValues:
+    <span class="kw">add</span> newdatedValues:
+        datedValues extract NonNegativeDatedValue {
+            date: item -&gt; date,
+            value: <span class="kw">if</span> item -&gt; date &gt;= effectiveDate
+                   <span class="kw">then</span> UpdateAmount(item -&gt; value, changeAmount, direction)
+                   <span class="kw">else</span> item -&gt; value
+        }
+
+<span class="cm">// Create_QuantityChange の閉鎖判定 (event-common-func.rosetta:L1017-L1019)</span>
+<span class="kw">set</span> quantityChange -&gt; state -&gt; positionState:
+    <span class="kw">if</span> newTradeLots -&gt; priceQuantity -&gt; quantity -&gt; value all = 0
+    <span class="kw">then</span> <span class="ty">PositionStatusEnum</span> -&gt; Closed</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                パターン B で <code>quantity -&gt; datedValue</code> にステップダウン予定表（<code>T1: 2M, T2: 1M, T3: 0</code>）を事前登録する案には、2 つの一次ソース上の不整合があります。
+              </p>
+              <ul>
+                <li><strong>将来期日の一括二重減額</strong>：<code>UpdateNonNegativeDatedValues</code> は <code>item -&gt; date &gt;= effectiveDate</code> を満たす全ステップ値を同時更新するため、<i>T</i><sub>1</sub> で <code>Decrease 1M</code> を掛けると <i>T</i><sub>2</sub>・<i>T</i><sub>3</sub> の予定値まで一括で減額されます。</li>
+                <li><strong>閉鎖判定との乖離</strong>：<code>Create_QuantityChange</code> は <code>datedValue</code> ではなくベース値 <code>quantity -&gt; value all = 0</code> で <code>Closed</code> を判定するため、ステップダウン予定表に依存せず残存総額ベース（<code>value</code> 直接減額）で管理する必要があります。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <h3>4-2. 残存総額型（<code>3,000,000 &rarr; 2,000,000 &rarr; 1,000,000 &rarr; 0 USD</code>）による複数回行使（<code>multipleExercise</code>）</h3>
+      <p>
+        パターン B で期日別の権利行使を行う標準的な方法は、<code>ExerciseTerms</code> を <code>style: Bermuda</code>・<code>exerciseDates</code>（<code>2026-07-15</code>, <code>2026-08-17</code>, <code>2026-09-15</code>）・<code>multipleExercise</code>（<code>minimumNotionalAmount: 1000000</code>, <code>maximumNotionalAmount: 1000000</code>、<code>product-template-type.rosetta:L759-L764, L826-L852</code>）に設定し、<code>tradeLot[0] -&gt; priceQuantity[0]</code> に <strong>未到来期日の残存合計元本（当初 <code>3,000,000 USD</code> / <code>derivedQuantity: 444,000,000 JPY</code>）</strong> を保持して、各期日に <code>1,000,000 USD</code> ずつ <code>Decrease</code>（または残存額で <code>Replace</code>）していく運用です。
+      </p>
+      <ul>
+        <li>
+          <strong>期日 <i>T</i><sub>1</sub>（<i>S</i><sub><i>T</i><sub>1</sub></sub> = <code>152.00</code> &rarr; Call 行使）</strong>：2 命令の <code>OptionExercise</code> で、命令①が原取引の残存元本を <code>3,000,000 USD &rarr; 2,000,000 USD</code>（<code>derivedQuantity: 296,000,000 JPY</code>）へ減額し、命令②が <code>1,000,000 USD</code> / <code>148,000,000 JPY</code>（<code>valueDate: 2026-07-17</code>）の Replacement FX Forward を生成します。
+        </li>
+        <li>
+          <strong>Call と Put の残高同期</strong>：Call と Put が単一の <code>PriceQuantity</code>（<code>3M USD</code>）を共有していれば、Call 行使による <code>3M &rarr; 2M</code> の減額と同時に Put 側の残存枠も <code>2M</code> へ同期されます。一方、Call と Put に別々の <code>PriceQuantity</code> / <code>TradeLot</code> を割り当てた場合、Call 側だけ <code>2M</code> に減額すると Put 側が <code>3M</code> のまま取り残されるため、必ず別イベントで Put 側も <code>2M</code> へ減額する必要があります。
+        </li>
+        <li>
+          <strong>期日 <i>T</i><sub>2</sub>（<i>S</i><sub><i>T</i><sub>2</sub></sub> = <code>144.00</code> &rarr; Put 行使）&rarr; 期日 <i>T</i><sub>3</sub>（最終行使）</strong>：<i>T</i><sub>2</sub> で <code>2M &rarr; 1M USD</code> へ減額し Put 方向反転済みの Replacement FX Forward（<code>2026-08-19</code> 受渡）を生成、最終期日 <i>T</i><sub>3</sub> で <code>1M &rarr; 0 USD</code> となり取引全体が <code>Closed / Exercised</code> となります。
+        </li>
+      </ul>
+
+      <h3>4-3. パターン B のライフサイクル上の限界（<code>TradeState</code> 追跡性と <code>datedValue</code> の挙動）</h3>
+      <p>
+        パターン B はデータ量がコンパクトな反面、実務のライフサイクル運用では次の 2 つの制約に直面します。
+      </p>
+      <ol>
+        <li>
+          <strong>制約①：<code>TradeState</code> 単体では「どの期日が Call / Put どちらで行使（または消滅）されたか」を判別できない</strong>：<br />
+          期日 <i>T</i><sub>1</sub>・<i>T</i><sub>2</sub> 経過後の <code>TradeState</code> を見ると、残存元本は <code>1,000,000 USD</code> ですが、過去の 2 期日がいずれも Call 行使だったのか、Call と Put が 1 回ずつだったのか、あるいは期中の一部解約だったのかは、外部の <code>BusinessEvent</code> 履歴を遡らない限り判別できません。
+        </li>
+        <li>
+          <strong>制約②：ステップダウン <code>datedValue</code> 構成と <code>UpdateNonNegativeDatedValues</code> の不整合</strong>：<br />
+          「残存元本を手動で減額する代わりに、約定時から <code>quantity -&gt; datedValue</code> にステップダウン予定表（<code>2026-07-15: 2M</code>, <code>2026-08-17: 1M</code>, <code>2026-09-15: 0</code>）を入れておく」設計を採った場合、期日 <i>T</i><sub>1</sub> に <code>Create_QuantityChange</code> を実行すると <code>UpdateNonNegativeDatedValues</code>（<code>base-math-func.rosetta:L191-L208</code>）が <strong><code>item -&gt; date &gt;= effectiveDate</code> に該当する全ステップ値を一括で減算・置換</strong> してしまいます（たとえば <i>T</i><sub>1</sub> で <code>Decrease 1M</code> を掛けると <i>T</i><sub>2</sub>・<i>T</i><sub>3</sub> 予定値まで二重に減額されます）。さらに、<code>Create_QuantityChange</code>（<code>event-common-func.rosetta:L1018</code>）の閉鎖判定 <code>quantity -&gt; value all = 0</code> は <code>datedValue</code> ではなくベース値 <code>value</code> を参照するため、最終期日の閉鎖管理も別制御が必要になります。
+        </li>
+      </ol>
+    </section>
+
+    <!-- Section 5: Cross-Pattern Lifecycle Matrix -->
+    <section>
+      <h2>5. 3 パターン横断：ライフサイクルイベント・<code>TradeState</code>・<code>priceQuantity</code>・認定結果の総合比較</h2>
+      <p>
+        ここまでの検証結果を、実務の設計選定およびデータレビューにすぐ使える比較マトリクスとして整理します。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 17%;">評価・レビュー観点</th>
+            <th style="width: 28%;">パターン C（推奨）<br />2<i>N</i> 独立 <code>Trade</code> ＋ <code>packageReference</code></th>
+            <th style="width: 28%;">パターン A（単一契約推奨）<br />単一 <code>Trade</code>・2<i>N</i> <code>OptionPayout</code> ＋ マルチ <code>TradeLot</code></th>
+            <th style="width: 27%;">パターン B（フラット限定）<br />単一 <code>Trade</code>・Call×1＋Put×1 ＋ <code>multipleExercise</code></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>期日 <i>T</i><sub>1</sub> のイベント構成</strong><br />（Call ITM / Put OTM）</td>
+            <td>
+              ・Event 1（<code>OptionExercise</code>）：<code>SMF-T1-CALL</code> 閉鎖 + <code>SMF-T1-FWD</code> 生成（2 命令）。<br />
+              ・Event 2（Expiry）：<code>SMF-T1-PUT</code> を <code>Closed / Expired</code>（1 命令）。
+            </td>
+            <td>
+              ・Event 1（<code>OptionExercise</code>）：<code>LOT-T1-CALL</code> を <code>0</code> + <code>SMF-T1-FWD</code> 生成（2 命令）。<br />
+              ・Event 2（非対称時）：<code>LOT-T1-PUT</code> を <code>0</code>（対称 1:1 の <code>LOT-T1</code> 共有なら不要）。
+            </td>
+            <td>
+              ・Event 1（<code>OptionExercise</code>）：残存合計 <code>3M &rarr; 2M USD</code> へ減額 + <code>SMF-T1-FWD</code> 生成（2 命令）。<br />
+              ・Put 側 <code>PriceQuantity</code> 共有なら同時減額（分離時は別イベントで同期要）。
+            </td>
+          </tr>
+          <tr>
+            <td><strong><code>priceQuantity</code> と <code>state</code> の推移</strong><br />（<i>T</i><sub>1</sub> &rarr; <i>T</i><sub>2</sub> &rarr; <i>T</i><sub>3</sub>）</td>
+            <td>
+              各期日に 2 本の <code>TradeState</code> が <code>Closed</code>（<code>Exercised</code> / <code>Expired</code>）になり、残存期日の <code>TradeState</code> は <code>Formed</code> のまま不変。
+            </td>
+            <td>
+              単一 <code>TradeState</code> 内の該当 <code>TradeLot</code> のみが順次 <code>0</code> へ変化。<i>T</i><sub>1</sub>・<i>T</i><sub>2</sub> は <code>Formed</code> 継続、<i>T</i><sub>3</sub> で <code>all = 0</code> となり <code>Closed</code>。
+            </td>
+            <td>
+              単一 <code>TradeLot</code> の合計元本が <code>3M &rarr; 2M &rarr; 1M &rarr; 0</code> と減少。<i>T</i><sub>3</sub> で <code>0</code> となり <code>Closed</code>。<code>TradeState</code> 単体で期日別内訳は見えない。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>商品認定<br /><code>Qualify_ForeignExchange_*</code></strong></td>
+            <td><strong>各レッグ <code>True</code></strong>（<code>VanillaOption</code> / <code>NDO</code>）＋各 Replacement FX Forward も <code>Spot_Forward = True</code>。</td>
+            <td>原取引は複数 <code>OptionPayout</code> のため <strong><code>False</code></strong>（<code>only-element</code>）。各 Replacement FX Forward は <code>True</code>。</td>
+            <td>原取引は 2 個の <code>OptionPayout</code> のため <strong><code>False</code></strong>（<code>only-element</code>）。各 Replacement FX Forward は <code>True</code>。</td>
+          </tr>
+          <tr>
+            <td><strong>イベント認定<br /><code>Qualify_Exercise</code> 等</strong></td>
+            <td>
+              ・<code>Qualify_Exercise = True</code><br />
+              ・<code>Qualify_Termination = True</code>（Expiry や期中解約）<br />
+              ・全標準認定関数と高整合。
+            </td>
+            <td>
+              ・<code>Qualify_Exercise = True</code>（2 命令構成）<br />
+              ・マルチ <code>TradeLot</code> のため <code>QuantityDecreased*</code> を使う <code>Qualify_PartialTermination</code> / <code>Termination</code> は <code>False</code>。
+            </td>
+            <td>
+              ・<code>Qualify_Exercise = True</code>（2 命令構成）<br />
+              ・単一 <code>TradeLot</code> のため <code>Qualify_PartialTermination</code> 等も動作（ただし <code>datedValue</code> 併用時は注意）。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>ステップ・ストライク / レシオ 1:2 / 期日別バリア（KIKO）対応</strong></td>
+            <td><strong>全バリエーションに適合</strong>（期日別 Knock-out や Knock-in <code>TermsChange</code> も該当 <code>Trade</code> 単体で完結）。</td>
+            <td><strong>全バリエーションに対応可能</strong>（マルチ <code>TradeLot</code> 分離＋必要に応じ <code>TermsChange</code> で個別 <code>OptionPayout</code> のバリア除去）。</td>
+            <td><strong>ステップ・ストライク不可</strong>（<code>Price -&gt; AmountOnlyExists</code>）。期日別バリア・期日別 Knock-out も表現不可。</td>
+          </tr>
+          <tr>
+            <td><strong>NDO 差金決済ストリップ（非受渡マルチフォワード）への適用</strong></td>
+            <td>各期日の ITM <code>Trade</code> に 1 命令（<code>quantityChange(0)</code> + <code>ContingentTransfer [Exercise]</code>）を適用し、OTM <code>Trade</code> を別イベントで <code>Expired</code>。</td>
+            <td>各期日に 1 命令（<code>quantityChange(lotIdentifier, 0)</code> + <code>ContingentTransfer [Exercise]</code>）を適用し、原 <code>TradeState -&gt; transferHistory</code> へ期日別差金決済を累積記録。</td>
+            <td>各期日に 1 命令（<code>quantityChange(Decrease 1M)</code> + <code>ContingentTransfer [Exercise]</code>）を適用し、<code>transferHistory</code> へ累積記録。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-mission">
+        <div class="callout-title">実務設計の選定指針（Lesson 0008 + Lesson 0014 統合判断基準）</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>第一選択：パターン C（<code>packageReference</code> 独立 <code>Trade</code> 分割）</strong>：UTI/USI による規制報告、期日別の独立したリスク管理・バリア処理・清算・解約、および CDM 標準の <code>Qualify_*</code> 関数群の最大活用を重視する場合。</li>
+          <li><strong>第二選択：パターン A（単一 <code>Trade</code>・2<i>N</i> <code>OptionPayout</code> ＋ マルチ <code>TradeLot</code>）</strong>：対顧客契約番号・法的単一契約としての 1 <code>Trade</code> 一体管理が業務要件上必須であり、かつステップ・ストライク／レシオ／期日別バリアを含む場合。必ず <code>lotIdentifier</code> 付きマルチ <code>TradeLot</code> と 2 命令 <code>OptionExercise</code> を組み合わせる。</li>
+          <li><strong>限定選択：パターン B（Call×1 + Put×1 ＋ <code>multipleExercise</code>）</strong>：全期日同一ストライク・同一数量・バリアなしのフラット型において、データサイズを最小限に抑えたい簡易表現に限る。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 6: Interactive Mapping Exercise -->
+    <section>
+      <h2>6. 実践演習①：実務シナリオ ↔ CDM ライフサイクル設計マッピング演習</h2>
+      <p>
+        以下の 5 つの実務シナリオについて、一次ソースの型・制約・関数仕様に適合する設計を選択し、「検証」ボタンで確認してください。
+      </p>
+
+      <div class="mapping-container">
+        <!-- Mapping 1 -->
+        <div class="mapping-item"
+          data-answer="Event 1 として intent: OptionExercise の 2 命令構成（SMF-T1-CALL の quantityChange(Replace, 0) ＋ Replacement FX Forward の execution）を実行して Qualify_Exercise = True を満たし、Event 2 として別個の BusinessEvent で SMF-T1-PUT を quantityChange(Replace, 0) により Closed / Expired へ閉鎖する"
+          data-explanation="<code>Qualify_Exercise</code>（<code>event-qualification-func.rosetta:L198-L213</code>）は <code>instruction count = 1</code> または <code>2</code> のみを認定するため、Call 行使（2 命令）と Put 消滅（1 命令）を 1 つの <code>BusinessEvent</code>（計 3 命令）に混載すると <code>Qualify_Exercise = False</code> になります。2 つの <code>BusinessEvent</code> へ分離するのが正規設計です。">
+          <div class="mapping-prompt">
+            演習 1：パターン C（6 本の独立 <code>Trade</code>）の期日 <i>T</i><sub>1</sub>（<i>S</i><sub><i>T</i><sub>1</sub></sub> = <code>152.00</code> &gt; <code>148.00</code>）において、ITM の <code>SMF-T1-CALL</code> を現物行使し、同時に OTM の <code>SMF-T1-PUT</code> を権利消滅させる際の正規のイベント構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="単一の BusinessEvent（intent: OptionExercise）に 3 命令（Call の quantityChange(0)、新 FX Forward の execution、Put の quantityChange(0)）を同時に格納する">単一の BusinessEvent（intent: OptionExercise）に 3 命令（Call の quantityChange(0)、新 FX Forward の execution、Put の quantityChange(0)）を同時に格納する</option>
+              <option value="Event 1 として intent: OptionExercise の 2 命令構成（SMF-T1-CALL の quantityChange(Replace, 0) ＋ Replacement FX Forward の execution）を実行して Qualify_Exercise = True を満たし、Event 2 として別個の BusinessEvent で SMF-T1-PUT を quantityChange(Replace, 0) により Closed / Expired へ閉鎖する">Event 1 として intent: OptionExercise の 2 命令構成（SMF-T1-CALL の quantityChange(Replace, 0) ＋ Replacement FX Forward の execution）を実行して Qualify_Exercise = True を満たし、Event 2 として別個の BusinessEvent で SMF-T1-PUT を quantityChange(Replace, 0) により Closed / Expired へ閉鎖する</option>
+              <option value="SMF-T1-CALL と SMF-T1-PUT の双方に Create_Exercise を呼び出し、2 本の Replacement FX Forward を生成したあと相殺（PairOff）する">SMF-T1-CALL と SMF-T1-PUT の双方に Create_Exercise を呼び出し、2 本の Replacement FX Forward を生成したあと相殺（PairOff）する</option>
+              <option value="SMF-T1-PUT は OTM のためイベントを発行せず放置し、SMF-T1-CALL だけを TermsChangeInstruction で SettlementPayout へ直接書き換える">SMF-T1-PUT は OTM のためイベントを発行せず放置し、SMF-T1-CALL だけを TermsChangeInstruction で SettlementPayout へ直接書き換える</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 2 -->
+        <div class="mapping-item"
+          data-answer="新 FX Forward（SMF-T1-FWD）の executionDetails -> packageReference は空とし、元オプションとの系譜は行使 BusinessEvent（before と after の対照）および WorkflowStep -> previousWorkflowStep で追跡する"
+          data-explanation="<code>Trade -&gt; condition PackageTrade</code>（<code>event-common-type.rosetta:L316-L318</code>）は、<code>executionDetails -&gt; packageReference</code> が存在する場合に、その <code>componentId -&gt; assignedIdentifier</code> に当該取引自身の <code>tradeIdentifier</code> が含まれることを要求します。新規採番された <code>SMF-T1-FWD</code> は元の 6 オプション・パッケージに含まれないため、元の <code>packageReference</code> を複製すると制約違反になります。">
+          <div class="mapping-prompt">
+            演習 2：パターン C で期日 <i>T</i><sub>1</sub> の Call 行使により新規生成される Replacement FX Forward（新取引 ID：<code>SMF-T1-FWD</code>）について、<code>executionDetails -&gt; packageReference</code> の正規の扱いは？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="元のオプション取引が持っていた 6 本構成の IdentifiedList をそのまま SMF-T1-FWD の executionDetails -> packageReference へ複製する">元のオプション取引が持っていた 6 本構成の IdentifiedList をそのまま SMF-T1-FWD の executionDetails -&gt; packageReference へ複製する</option>
+              <option value="IdentifiedList の componentId に SMF-T1-FWD 1 件だけを格納した新しい packageReference を作成して付与する">IdentifiedList の componentId に SMF-T1-FWD 1 件だけを格納した新しい packageReference を作成して付与する</option>
+              <option value="新 FX Forward（SMF-T1-FWD）の executionDetails -> packageReference は空とし、元オプションとの系譜は行使 BusinessEvent（before と after の対照）および WorkflowStep -> previousWorkflowStep で追跡する">新 FX Forward（SMF-T1-FWD）の executionDetails -&gt; packageReference は空とし、元オプションとの系譜は行使 BusinessEvent（before と after の対照）および WorkflowStep -&gt; previousWorkflowStep で追跡する</option>
+              <option value="SMF-T1-FWD の tradeIdentifier を元オプション SMF-T1-CALL と同一 ID にして元の packageReference を使い回す">SMF-T1-FWD の tradeIdentifier を元オプション SMF-T1-CALL と同一 ID にして元の packageReference を使い回す</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 3 -->
+        <div class="mapping-item"
+          data-answer="期日別またはレッグ別に TradeLot を分離して一意の lotIdentifier（例：LOT-T1-CALL）を付与し、QuantityChangeInstruction -> lotIdentifier を指定して FilterTradeLot / ReplaceTradeLot により該当ロットのみを 0 USD へ更新する"
+          data-explanation="<code>UpdateAmountForEachMatchingQuantity</code>（<code>product-common-settlement-func.rosetta:L8-L38, L121-L125</code>）は対象 <code>TradeLot</code> 内の全 <code>PriceQuantity</code> に対して通貨単位一致（<code>USD</code>）で一括更新を行うため、単一 <code>TradeLot</code> に 6 期日分を同居させると <i>T</i><sub>2</sub>・<i>T</i><sub>3</sub> まで一斉に <code>0 USD</code> になります。<code>lotIdentifier</code> 付きマルチ <code>TradeLot</code> 分離が有効な解決策です。">
+          <div class="mapping-prompt">
+            演習 3：パターン A（単一 <code>Trade</code>・6 個の <code>OptionPayout</code>）において、期日 <i>T</i><sub>1</sub> の権利行使時に <code>Create_QuantityChange</code> で <i>T</i><sub>2</sub>・<i>T</i><sub>3</sub> の <code>USD</code> 元本を誤って <code>0</code> に上書きしないための正規の設計は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="単一の tradeLot[0] に 6 期日分の PriceQuantity を並べておき、QuantityChangeInstruction の change[0] に Replace 0 USD を渡せば先頭要素だけ更新される">単一の tradeLot[0] に 6 期日分の PriceQuantity を並べておき、QuantityChangeInstruction の change[0] に Replace 0 USD を渡せば先頭要素だけ更新される</option>
+              <option value="Create_Exercise の exerciseOption に opt-t1-call を指定すれば、Create_QuantityChange も自動的に T1 の PriceQuantity だけを抽出して減額する">Create_Exercise の exerciseOption に opt-t1-call を指定すれば、Create_QuantityChange も自動的に T1 の PriceQuantity だけを抽出して減額する</option>
+              <option value="期日別またはレッグ別に TradeLot を分離して一意の lotIdentifier（例：LOT-T1-CALL）を付与し、QuantityChangeInstruction -> lotIdentifier を指定して FilterTradeLot / ReplaceTradeLot により該当ロットのみを 0 USD へ更新する">期日別またはレッグ別に TradeLot を分離して一意の lotIdentifier（例：LOT-T1-CALL）を付与し、QuantityChangeInstruction -&gt; lotIdentifier を指定して FilterTradeLot / ReplaceTradeLot により該当ロットのみを 0 USD へ更新する</option>
+              <option value="単一 tradeLot[0] のままで T1 の observable を USD、T2 を USD2、T3 を USD3 という別通貨コードにして識別する">単一 tradeLot[0] のままで T1 の observable を USD、T2 を USD2、T3 を USD3 という別通貨コードにして識別する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 4 -->
+        <div class="mapping-item"
+          data-answer="Event 1（OptionExercise）で LOT-T2-PUT（2M USD）を 0 USD へ減額し、方向反転させた SettlementPayout（payer: Party2, receiver: Party1、2,000,000 USD / 296,000,000 JPY、@ 148.00）の Replacement FX Forward を生成したうえ、Event 2 で LOT-T2-CALL（1M USD）を 0 USD へ減額する"
+          data-explanation="レシオ 1:2 型で <i>S</i><sub><i>T</i><sub>2</sub></sub> &lt; <i>K</i> のときは、銀行 <code>Party2</code> が <code>2,000,000 USD</code> の Put を行使します。原 Put の <code>OptionPayout -&gt; payerReceiver</code> は <code>payer: Party1, receiver: Party2</code> ですが、Put 行使による方向反転で新 <code>SettlementPayout</code> は <strong><code>payer: Party2, receiver: Party1</code></strong>（銀行が <code>2M USD</code> 引渡、顧客が <code>296M JPY</code> 支払）となり、対向の Call ロット（<code>1M USD</code>）も別イベントで <code>0</code> にします。">
+          <div class="mapping-prompt">
+            演習 4：レシオ 1:2 型マルチフォワード（各期日 Call 買い <code>1M USD</code>・Put 売り <code>2M USD</code>、<i>K</i> = <code>148.00</code>、パターン A マルチ <code>TradeLot</code>）の期日 <i>T</i><sub>2</sub> で <i>S</i><sub><i>T</i><sub>2</sub></sub> = <code>144.00</code>（&lt; <code>148.00</code>）となった際の正規のイベント処理は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Event 1（OptionExercise）で LOT-T2-PUT（2M USD）を 0 USD へ減額し、方向反転させた SettlementPayout（payer: Party2, receiver: Party1、2,000,000 USD / 296,000,000 JPY、@ 148.00）の Replacement FX Forward を生成したうえ、Event 2 で LOT-T2-CALL（1M USD）を 0 USD へ減額する">Event 1（OptionExercise）で LOT-T2-PUT（2M USD）を 0 USD へ減額し、方向反転させた SettlementPayout（payer: Party2, receiver: Party1、2,000,000 USD / 296,000,000 JPY、@ 148.00）の Replacement FX Forward を生成したうえ、Event 2 で LOT-T2-CALL（1M USD）を 0 USD へ減額する</option>
+              <option value="Put 行使のため方向は反転せず、SettlementPayout（payer: Party1, receiver: Party2、2,000,000 USD / 296,000,000 JPY）の Replacement FX Forward を生成する">Put 行使のため方向は反転せず、SettlementPayout（payer: Party1, receiver: Party2、2,000,000 USD / 296,000,000 JPY）の Replacement FX Forward を生成する</option>
+              <option value="Call と Put の差額 1,000,000 USD のみの Replacement FX Forward を生成し、LOT-T2-CALL と LOT-T2-PUT は 1M USD ずつ残す">Call と Put の差額 1,000,000 USD のみの Replacement FX Forward を生成し、LOT-T2-CALL と LOT-T2-PUT は 1M USD ずつ残す</option>
+              <option value="期日 T2 の処理時点でまだ T3 が残っているが、Put が 2 倍元本で行使されたため原マルチフォワード全体が直ちに Closed / Exercised になる">期日 T2 の処理時点でまだ T3 が残っているが、Put が 2 倍元本で行使されたため原マルチフォワード全体が直ちに Closed / Exercised になる</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 5 -->
+        <div class="mapping-item"
+          data-answer="UpdateNonNegativeDatedValues が effectiveDate 以降の全 datedValue を一括減算するため、datedValue に頼らず残存総額（3M -> 2M -> 1M -> 0）で管理するか、期日別独立管理（パターン C またはパターン A マルチ TradeLot）を採用する"
+          data-explanation="<code>UpdateNonNegativeDatedValues</code>（<code>base-math-func.rosetta:L191-L208</code>）は <code>if item -&gt; date &gt;= effectiveDate</code> で該当日以降の全ステップ値を一括更新するため、あらかじめステップダウン予定を <code>datedValue</code> に入れた状態で <code>Decrease</code> すると将来期日まで二重減額されます。さらに <code>Create_QuantityChange</code>（<code>event-common-func.rosetta:L1018</code>）の閉鎖判定もベース <code>value</code> のみを参照します。">
+          <div class="mapping-prompt">
+            演習 5：パターン B で <code>quantity -&gt; datedValue</code> に 3 期日分のステップダウン残高（<code>T1: 2M, T2: 1M, T3: 0</code>）をあらかじめ入力した上で、期日 <i>T</i><sub>1</sub> に <code>Create_QuantityChange</code>（<code>Decrease 1M</code>）を実行しようとする設計に対する正しいレビュー指摘は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="UpdateNonNegativeDatedValues が T1 の datedValue だけを削除し、最終期日の datedValue = 0 を検知して自動的に Trade を Closed にしてくれるので推奨される">UpdateNonNegativeDatedValues が T1 の datedValue だけを削除し、最終期日の datedValue = 0 を検知して自動的に Trade を Closed にしてくれるので推奨される</option>
+              <option value="datedValue は Price 型でも自由に使えるため、ステップ・ストライク型マルチフォワードの strikePrice にも同じステップダウン設計を適用できる">datedValue は Price 型でも自由に使えるため、ステップ・ストライク型マルチフォワードの strikePrice にも同じステップダウン設計を適用できる</option>
+              <option value="UpdateNonNegativeDatedValues が effectiveDate 以降の全 datedValue を一括減算するため、datedValue に頼らず残存総額（3M -> 2M -> 1M -> 0）で管理するか、期日別独立管理（パターン C またはパターン A マルチ TradeLot）を採用する">UpdateNonNegativeDatedValues が effectiveDate 以降の全 datedValue を一括減算するため、datedValue に頼らず残存総額（3M -&gt; 2M -&gt; 1M -&gt; 0）で管理するか、期日別独立管理（パターン C またはパターン A マルチ TradeLot）を採用する</option>
+              <option value="ExerciseTerms -> style を European にして multipleExercise を追加すれば datedValue の一括減算制約は解除される">ExerciseTerms -&gt; style を European にして multipleExercise を追加すれば datedValue の一括減算制約は解除される</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 7: Retrieval Practice Quiz -->
+    <section>
+      <h2>7. 実践演習②：記憶定着 4 択クイズ（Retrieval Practice）</h2>
+      <p>
+        本文を見ずに、3 つの設計パターンと一次ソースの制約・関数挙動を記憶から引き出して回答してください（選択肢をクリックすると即座にフィードバックが表示されます）。
+      </p>
+
+      <div class="quiz-container">
+        <!-- Q1: Correct = index 2 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>Qualify_Exercise</code>（<code>event-qualification-func.rosetta:L198-L213</code>）は <code>instruction count = 1</code> または <code>2</code> のみを認定するため、ITM レッグ行使の 2 命令に対向 OTM レッグ消滅の 1 命令を同一イベントへ混ぜて 3 命令にすると <code>False</code> になります。行使と対向消滅は別イベントへ分離します。">
+          <div class="quiz-q-title">
+            Q1. パターン C において、同一期日の ITM Call 行使と OTM Put 消滅を 1 つの <code>BusinessEvent</code>（計 3 命令）にまとめない一次ソース上の理由はどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">行使認定関数は三命令以上のみを認定し二命令以下を拒否する為</button>
+            <button class="quiz-option-btn">ビジネスイベント型は命令配列の上限が二件までに制限される為</button>
+            <button class="quiz-option-btn">行使認定関数は命令数が一件か二件のときのみ真と判定される為</button>
+            <button class="quiz-option-btn">権利消滅は必ず分割命令を使い新規取引を生成する仕様である為</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q2: Correct = index 0 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>Trade -&gt; condition PackageTrade</code>（<code>event-common-type.rosetta:L316-L318</code>）は、<code>executionDetails -&gt; packageReference</code> を持つ取引自身の <code>tradeIdentifier</code> が <code>componentId</code> に含まれることを要求します。新規生成される Replacement FX Forward は元パッケージの構成要素に含まれないため、元の <code>packageReference</code> は付与しません。">
+          <div class="quiz-q-title">
+            Q2. パターン C で権利行使により新規生成される Replacement FX Forward に元の <code>packageReference</code> を引き継がない理由はどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">新先渡の取引番号が元パッケージ構成一覧になく制約違反になる</button>
+            <button class="quiz-option-btn">決済ペイアウトを持つ先渡取引は実行詳細属性自体が禁止される</button>
+            <button class="quiz-option-btn">パッケージ参照は三期日以上の先渡に限り構成要素が一件でよい</button>
+            <button class="quiz-option-btn">新先渡は元オプションと同一の取引番号を上書き再利用する仕様</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q3: Correct = index 3 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="<code>UpdateAmountForEachMatchingQuantity</code>（<code>product-common-settlement-func.rosetta:L8-L38</code>）および <code>UpdateQuantityAmountForEachMatchingQuantity</code>（<code>L111-L147</code>）は対象 <code>TradeLot</code> 内の全 <code>PriceQuantity</code> を通貨単位一致（<code>USD</code>）のみで更新するため、単一 <code>TradeLot</code> に全期日を入れると未到来期日まで一斉に <code>0</code> になります。">
+          <div class="quiz-q-title">
+            Q3. パターン A で全期日の <code>PriceQuantity</code> を単一 <code>TradeLot</code> に格納したまま期日 <i>T</i><sub>1</sub> を <code>Create_QuantityChange</code> で <code>0 USD</code> にすると何が起きるか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">満期日が最も近い先頭の一件だけが零になり残存期日は残る仕様</button>
+            <button class="quiz-option-btn">参照先オプションの種別を自動判定しコール側のみ零となる仕様</button>
+            <button class="quiz-option-btn">単一ロットでは数量変更関数がエラーとなり更新されない仕組み</button>
+            <button class="quiz-option-btn">通貨単位一致で全期日の元本が一斉に零となり取引全体が閉鎖だ</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q4: Correct = index 1 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>Create_Exercise</code>（<code>event-common-func.rosetta:L505-L553</code>）は <code>exerciseOption</code> 省略時に <code>payout only-element</code> が空となって <code>condition OptionPayoutExists</code> に違反し、さらに <code>L533</code> が <code>originalTrade -&gt; trade -&gt; tradeLot only-element -&gt; priceQuantity</code> をそのまま複製するため、マルチ <code>TradeLot</code> や一部行使の数量切り出しに対応していません。">
+          <div class="quiz-q-title">
+            Q4. パターン A（複数 <code>OptionPayout</code>）に対する現行 <code>Create_Exercise</code> の挙動として一次ソースに照らして正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">対象参照を省略しても満期日一致の要素を抽出し部分複製を行う</button>
+            <button class="quiz-option-btn">対象参照の省略不可かつ単一ロットの全価格数量をそのまま複製</button>
+            <button class="quiz-option-btn">複数ロットから行使対象ロットのみを自動抽出し対価額も再計算</button>
+            <button class="quiz-option-btn">プット行使時は決済ペイアウトの支払受取方向を自動で反転する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q5: Correct = index 0 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>Create_QuantityChange</code>（<code>event-common-func.rosetta:L1017-L1019</code>）は <code>newTradeLots -&gt; priceQuantity -&gt; quantity -&gt; value all = 0</code> で <code>Closed</code> を判定するため、マルチ <code>TradeLot</code> 構成では未到来ロットが残る間 <code>Formed</code> を維持します。また <code>Qualify_Exercise</code> は <code>QuantityDecreased*</code> を呼ばないため <code>True</code> になりますが、<code>QuantityDecreased</code> / <code>QuantityDecreasedToZero</code>（<code>event-common-func.rosetta:L42-L79</code>）は <code>tradeLot only-element</code> を使うため <code>Qualify_PartialTermination</code> 等は <code>False</code> になります。">
+          <div class="quiz-q-title">
+            Q5. パターン A でマルチ <code>TradeLot</code> 構成を採用した場合の閉鎖判定とイベント認定に関する記述として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">全ロット零で閉鎖し行使認定は真だが数量減少系関数は偽となる</button>
+            <button class="quiz-option-btn">一個でも零になると即座に閉鎖され行使認定も常に偽となる仕様</button>
+            <button class="quiz-option-btn">複数ロットでも数量減少系関数が真となり全認定関数が適合する</button>
+            <button class="quiz-option-btn">残存ロットがあっても行使後は常に決済済み状態へ自動遷移する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q6: Correct = index 2 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>UpdateNonNegativeDatedValues</code>（<code>base-math-func.rosetta:L191-L208</code>）は <code>item -&gt; date &gt;= effectiveDate</code> に該当する全ステップ値を一括更新します。また <code>Create_QuantityChange</code>（<code>event-common-func.rosetta:L1018</code>）の閉鎖判定は <code>datedValue</code> ではなくベース値 <code>quantity -&gt; value all = 0</code> を見ます。">
+          <div class="quiz-q-title">
+            Q6. パターン B で <code>quantity -&gt; datedValue</code> にステップダウン予定を入れて <code>Create_QuantityChange</code> を適用する際の一次ソース制約はどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">効力日と一致する日付の一件だけ更新して将来の予定は維持する</button>
+            <button class="quiz-option-btn">日付別予定値の末尾が零になればベース値が正でも自動で閉鎖だ</button>
+            <button class="quiz-option-btn">効力日以降の日付別値を一括更新し閉鎖判定はベース値のみ参照</button>
+            <button class="quiz-option-btn">日付別値はストライク価格でも利用でき段階価格も自動更新する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer: Primary Source Recommendation & Agent Reminder -->
+    <footer class="lesson-footer">
+      <div class="callout">
+        <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>権利行使・数量変更・パッケージ制約の型定義</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-common-type.rosetta</code>（<code>Instruction</code> &amp; <code>condition NewTrade</code> L31-L43、<code>ExerciseInstruction</code> &amp; <code>condition IsOptionPayout</code> L129-L142、<code>QuantityChangeInstruction</code> &amp; <code>lotIdentifier</code> L165-L169、<code>TermsChangeInstruction</code> L180-L186、<code>Trade -&gt; condition PackageTrade</code> L316-L318、<code>ExecutionDetails</code> L492-L501）、<code>base-staticdata-identifier-type.rosetta</code>（<code>IdentifiedList</code> L28-L33）、<code>event-workflow-type.rosetta</code>（<code>WorkflowStep -&gt; previousWorkflowStep</code> L46-L47、<code>EventInstruction -&gt; packageInformation</code> L80）、<code>event-common-enum.rosetta</code>（<code>EventIntentEnum -&gt; OptionExercise</code> L44、<code>ClosedStateEnum</code> L175-L182）
+          </li>
+          <li>
+            <strong>状態遷移・ロット更新・スケジュール更新関数</strong>：<code>event-common-func.rosetta</code>（<code>QuantityDecreased</code> / <code>QuantityDecreasedToZero</code> L42-L79、<code>Create_Exercise</code> L498-L553、<code>Create_QuantityChange</code> L964-L1020、<code>Create_TermsChange</code> L1021-L1050、<code>Create_PackageExecutionDetails</code> L1965-L1976、<code>Create_BusinessEvent</code> / <code>Create_TradeState</code> L2110-L2250）、<code>event-workflow-func.rosetta</code>（<code>Create_AcceptedWorkflowStepFromInstruction</code> / <code>Create_ProposedWorkflowStep</code> L111-L193）、<code>product-common-settlement-func.rosetta</code>（<code>UpdateAmountForEachMatchingQuantity</code> L8-L38、<code>UpdateQuantityAmountForEachMatchingQuantity</code> L111-L147）、<code>product-template-func.rosetta</code>（<code>FilterTradeLot</code> / <code>ReplaceTradeLot</code> L13-L45）、<code>base-math-func.rosetta</code>（<code>UpdateNonNegativeDatedValues</code> L191-L208）
+          </li>
+          <li>
+            <strong>イベント認定関数・行使条件型・検証済み JSON</strong>：<code>event-qualification-func.rosetta</code>（<code>Qualify_ContractFormation</code> L148-L161、<code>Qualify_Execution</code> L185-L197、<code>Qualify_Exercise</code> L198-L213、<code>Qualify_PartialTermination</code> L516-L534、<code>Qualify_Renegotiation</code> L573-L590、<code>Qualify_Termination</code> L841-L860）、<code>product-template-type.rosetta</code>（<code>TradeLot</code> L317-L320、<code>ExerciseTerms</code> &amp; <code>BermudaExercise</code> L720-L765、<code>MultipleExercise</code> / <code>PartialExercise</code> L826-L852）、検証済み JSON <code>common-domain-model/rosetta-source/src/main/resources/functions/business-event/exercise/exercise-partial-exercise-func-input.json</code>・<code>exercise-partial-exercise-func-output.json</code>・<code>ingest/output/fpml-confirmation-to-workflow-step/fpml-5-10-incomplete-processes/pkg-ex02-swap-spread-single-trade-execution-notification.json</code>
+          </li>
+        </ul>
+      </div>
+
+      <div class="callout callout-mission">
+        <div class="callout-title">💬 講師（エージェント）への質問＆次のステップ</div>
+        <p style="margin-bottom: 0;">
+          これで Phase 4（為替取引のライフサイクルイベント詳細）が完了しました。マルチ <code>TradeLot</code> と <code>packageReference</code> の実務設計トレードオフや、期日別バリア（KIKO）を組み合わせたマルチフォワードのイベント分解、<code>Create_*</code> 関数体系の横断復習（<a href="../reference/lifecycle-create-functions-guide.html">Reference: ライフサイクル Create_* 関数ガイド</a>）など、疑問点があればいつでも講師（エージェント）に質問してください。納得できたら、最終フェーズ Phase 5 の <strong>Lesson 0015（ISDA Master Agreement / CSA・適格担保・担保プロセス）</strong> へ進みましょう（<a href="./index.html">カリキュラム一覧へ戻る</a>）。
+        </p>
+      </div>
+
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>

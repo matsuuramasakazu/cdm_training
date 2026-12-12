@@ -15,6 +15,7 @@
       <div class="nav-links">
         <a href="./index.html">カリキュラム一覧</a>
         <a href="./0011-ndf-nds-lifecycle.html">&larr; 前のレッスン (Lesson 0011)</a>
+        <a href="./0013-fx-asian-barrier-gap-lifecycle.html">次のレッスン (Lesson 0013) &rarr;</a>
         <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
         <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
       </div>
@@ -686,7 +687,7 @@
       <div class="callout callout-warning">
         <div class="callout-title">一次ソース確認：現行 CDM に <code>Qualify_Expiry</code> と <code>EventIntentEnum -&gt; OptionExpiry</code> は存在しない</div>
         <p style="margin-bottom: 0;">
-          <code>event-qualification-func.rosetta</code> 全 35 件の <code>Qualify_*</code> 関数および <code>event-common-enum.rosetta:L27-L50</code> の <code>EventIntentEnum</code> には、権利消滅（Expiry / Expiration）専用の関数・列挙値が未定義です。さらに <code>Create_TradeState</code>（<code>event-common-func.rosetta:L2244-L2250</code>）は、<code>QuantityChange</code> で数量が 0 になって <code>positionState = Closed</code> に遷移すると、一律に <code>closedState -&gt; state: ClosedStateEnum -&gt; Terminated</code> を設定するため、そのままでは <code>Qualify_Termination</code>（<code>event-qualification-func.rosetta:L841-L860</code>）と区別がつきません。したがって実務システムでオプションの「権利消滅（Expiry）」と「合意による途中解約（Termination）」および「権利行使（Exercise）」を識別するには、<code>ClosedState -&gt; state</code> を <strong><code>Expired</code> / <code>Terminated</code> / <code>Exercised</code> へ明示設定し、<code>activityDate</code> を埋める後処理</strong>を設計に含める必要があります（<code>Create_Exercise</code> と <code>Create_Expiry</code> 不在の背景および <code>Create_*</code> 関数の 3 層構造は <a href="../reference/lifecycle-create-functions-guide.html">Reference: ライフサイクル Create_* 関数 3 層リファレンス</a> も参照）。
+          <code>event-qualification-func.rosetta</code> 全 35 件の <code>Qualify_*</code> 関数および <code>event-common-enum.rosetta:L27-L50</code> の <code>EventIntentEnum</code> には、権利消滅（Expiry / Expiration）専用の関数・列挙値が未定義です。さらに <code>Create_TradeState</code>（<code>event-common-func.rosetta:L2244-L2250</code>）は、<code>QuantityChange</code> で数量が 0 になって <code>positionState = Closed</code> に遷移すると、一律に <code>closedState -&gt; state: ClosedStateEnum -&gt; Terminated</code> を設定するため、そのままでは <code>Qualify_Termination</code>（<code>event-qualification-func.rosetta:L841-L860</code>）と区別がつきません。したがって実務システムでオプションの「権利消滅（Expiry）」と「合意による途中解約（Termination）」および「権利行使（Exercise）」を識別するには、<code>ClosedState -&gt; state</code> を <strong><code>Expired</code> / <code>Terminated</code> / <code>Exercised</code> へ明示設定し、<code>activityDate</code> を埋める後処理</strong>を設計に含める必要があります（<code>Create_Exercise</code> と <code>Create_Expiry</code> 不在の背景および <code>Create_*</code> 関数の全体構造は <a href="../reference/lifecycle-create-functions-guide.html">Reference: ライフサイクル Create_* 関数 構造リファレンス</a> も参照）。
         </p>
       </div>
     </section>
