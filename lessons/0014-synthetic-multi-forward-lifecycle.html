@@ -192,7 +192,7 @@ previousWorkflowStep <span class="ty">WorkflowStep</span> (0..1)
               </p>
               <ul>
                 <li><strong>元の <code>packageReference</code> を複製しない</strong>：<code>SMF-T1-FWD</code> は約定時のパッケージ構成一覧（<code>componentId</code> = 6 本のオプション ID）に含まれないため、元の <code>packageReference</code> を引き継ぐと <strong><code>condition PackageTrade</code> に違反</strong>します。</li>
-                <li><strong>系譜の保持</strong>：新 FX Forward の <code>packageReference</code> は空とし、行使イベントの <code>BusinessEvent</code>（<code>before</code> 参照と <code>after</code> 出力）および <code>WorkflowStep -&gt; previousWorkflowStep</code> で元オプションとの繋がりを保持します。</li>
+                <li><strong>系譜の保持（2 層の役割分担）</strong>：新 FX Forward の <code>packageReference</code> は空とします。元オプションとの<strong>直接の因果関係</strong>は、行使 <code>BusinessEvent</code> 内に元オプション（<code>instruction[0] -&gt; before</code>・閉鎖後の <code>after[0]</code>）と新 FX Forward（<code>after[1]</code>）が同一収録されることで完結します。さらにワークフロー層で受渡 &rarr; 行使 &rarr; 約定イベント本体（Step 0）を時系列に遡る場合は、任意の <code>WorkflowStep -&gt; previousWorkflowStep (0..1)</code> を併用します。</li>
               </ul>
             </div>
           </div>
@@ -507,10 +507,84 @@ OptionExercise &lt;<span class="st">"The intent is to Exercise a contract that i
 
       <div class="callout">
         <div class="callout-title">設計レビューのチェックポイント：Replacement FX Forward に <code>packageReference</code> を付けない理由</div>
-        <p style="margin-bottom: 0;">
-          <code>Trade -&gt; condition PackageTrade</code>（<code>event-common-type.rosetta:L316-L318</code>）は、<code>executionDetails -&gt; packageReference</code> が存在する場合に、その <code>componentId -&gt; assignedIdentifier</code> のリストに <strong>当該 <code>Trade</code> 自身の <code>tradeIdentifier -&gt; assignedIdentifier</code> が含まれていること</strong> を要求します。権利行使で新規発生する <code>SMF-T1-FWD</code> は約定時パッケージ（6 本のオプション）の構成要素ではないため、元の <code>packageReference</code> を複製してはいけません。元オプションとの紐づけは、行使イベントの <code>BusinessEvent</code>（<code>instruction[0] -&gt; before</code> と <code>after[1]</code> の同一イベント収録）および <code>WorkflowStep -&gt; previousWorkflowStep</code>（<code>event-workflow-type.rosetta:L46-L47</code>）のイベント系譜で追跡します。
+        <p style="margin-bottom: 0.6rem;">
+          <code>Trade -&gt; condition PackageTrade</code>（<code>event-common-type.rosetta:L316-L318</code>）は、<code>executionDetails -&gt; packageReference</code> が存在する場合に、その <code>componentId -&gt; assignedIdentifier</code> のリストに <strong>当該 <code>Trade</code> 自身の <code>tradeIdentifier -&gt; assignedIdentifier</code> が含まれていること</strong> を要求します。権利行使で新規発生する <code>SMF-T1-FWD</code> は約定時パッケージ（6 本のオプション）の構成要素ではないため、元の <code>packageReference</code> を複製してはいけません。
         </p>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>取引レベルの直接の因果リンク（行使 <code>BusinessEvent</code> 単体で完結）</strong>：<code>Create_BusinessEvent</code>（<code>event-common-func.rosetta:L2128-L2142</code>）は <code>instruction</code> 配列順に結果を <code>after</code> へ並べるため、上の 2 命令構成では <strong><code>after[0]</code> が閉鎖された元オプション（<code>SMF-T1-CALL</code>）</strong>、<strong><code>after[1]</code> が新規 Replacement FX Forward（<code>SMF-T1-FWD</code>）</strong> となります。同じ行使 <code>BusinessEvent</code> 内に元オプション（<code>instruction[0] -&gt; before</code> および <code>after[0]</code>、そこに <code>packageReference</code> も保持）と新 FX Forward（<code>after[1]</code>）が同一収録されるため、「どのオプション行使から生まれた先渡か」の出自特定はこのイベント単体で完結します。
+          </li>
+          <li>
+            <strong>ワークフロー層の時系列リンク（<code>WorkflowStep -&gt; previousWorkflowStep (0..1)</code>・任意併用）</strong>：受渡ステップ（Step 1c）&rarr; 行使ステップ（Step 1a）&rarr; 約定ステップ本体（Step 0：<code>packageInformation</code> や承認履歴を含む）をイベント単位で逆順に辿る場合や、訂正・取消・提案承認の監査チェーンを維持する場合に、任意の <code>WorkflowStep -&gt; previousWorkflowStep</code>（<code>event-workflow-type.rosetta:L46-L47</code>）を併用します（スキーマ上、出自特定のために両方必須というわけではありません）。
+          </li>
+        </ul>
       </div>
+      <h3>2-6. 期中の中途解約（Early Termination）：未到来オプション群と受渡前 Replacement FX Forward の扱い</h3>
+      <p>
+        実務では、期日 <i>T</i><sub>1</sub> 完了後や期中において「受払未済のポジションを合意解約（Early Termination / Unwind）する」ケースが発生します。パターン C では、解約対象が <strong>① 満期未到来の残存オプション群（例：<i>T</i><sub>2</sub>・<i>T</i><sub>3</sub> の Call / Put）</strong> か、<strong>② すでに行使済みだが受渡日（Value Date）前の Replacement FX Forward（例：<code>SMF-T1-FWD</code>）</strong> かに分けて処理します。いずれもプリミティブの骨格（<code>quantityChange(Replace, 0)</code>）は OTM 権利消滅（Expiry）に似ていますが、<strong>解約精算金 <code>Transfer</code>・<code>ClosedStateEnum</code>・<code>Qualify_Termination</code> の 3 点</strong> が異なります。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 18%;">比較項目</th>
+            <th style="width: 24%;">満期時の不行使<br />（OTM Expiry）</th>
+            <th style="width: 29%;">① 満期未到来の残存オプション群の中途解約（<i>T</i><sub>2</sub>・<i>T</i><sub>3</sub> の Call / Put）</th>
+            <th style="width: 29%;">② 行使済・受渡前の <code>SMF-T1-FWD</code> の解約</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>対象 <code>Trade</code> と単位</strong></td>
+            <td><code>OptionPayout</code>（OTM の片側 1 本）</td>
+            <td><code>OptionPayout</code>（残存する Call・Put の<strong>各 1 本ごと</strong>に 1 <code>WorkflowStep</code> / 1 <code>BusinessEvent</code>）</td>
+            <td><code>SettlementPayout</code>（<code>SMF-T1-FWD</code> 単体で 1 <code>WorkflowStep</code> / 1 <code>BusinessEvent</code>）</td>
+          </tr>
+          <tr>
+            <td><strong><code>PrimitiveInstruction</code> の構成</strong></td>
+            <td><code>quantityChange(Replace, 0)</code> のみ（<code>transfer</code> なし）</td>
+            <td>1 つの <code>PrimitiveInstruction</code> 内に <strong><code>quantityChange</code></strong>（全解約なら <code>0</code>、一部解約なら残存額）＋ <strong><code>transfer</code></strong>（時価 MtM 精算金）を設定</td>
+            <td>同左：1 つの <code>PrimitiveInstruction</code> 内に <strong><code>quantityChange</code></strong> ＋ <strong><code>transfer</code></strong>（または逆方向 FX Forward の反対売買・Pair-off）</td>
+          </tr>
+          <tr>
+            <td><strong>精算金 <code>Transfer</code> の種別</strong></td>
+            <td>発生しない（価値 0）</td>
+            <td><code>UnscheduledTransfer</code>（全解約：<code>transferType: Termination</code>［<code>product-common-settlement-enum.rosetta:L31</code>］、一部解約：<code>PartialTermination</code>［<code>L28</code>］）</td>
+            <td>同左（<code>UnscheduledTransfer</code> の <code>Termination</code> / <code>PartialTermination</code>）</td>
+          </tr>
+          <tr>
+            <td><strong><code>ClosedStateEnum</code></strong></td>
+            <td><code>Expired</code>（満期による自然消滅、<code>event-common-enum.rosetta:L179</code>）</td>
+            <td><code>Terminated</code>（合意による中途解約、<code>event-common-enum.rosetta:L182</code>）</td>
+            <td><code>Terminated</code></td>
+          </tr>
+          <tr>
+            <td><strong>イベント認定</strong></td>
+            <td><code>Expired</code> 補完により <code>Qualify_Termination = False</code></td>
+            <td><code>intent: absent</code> で <strong><code>Qualify_Termination = True</code></strong>（<code>event-qualification-func.rosetta:L841-L860</code>）／一部解約は <strong><code>Qualify_PartialTermination = True</code></strong>（<code>L516-L534</code>）</td>
+            <td>同左（<code>Qualify_Termination = True</code> / <code>Qualify_PartialTermination = True</code>）</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="code-header">
+        <span>中途解約のオブジェクト階層（満期未到達 Option 1 本・受渡前 FX Forward 1 本のいずれも同一構造）</span>
+      </div>
+      <pre><code>WorkflowStep (1つ)
+ └─ businessEvent (1つ：intent は空［absent］)
+     └─ instruction[0] (1つ：before = 解約対象の TradeState)
+         └─ primitiveInstruction (1つ)
+             ├─ quantityChange  <span class="cm">// 全解約は Replace で 0（Create_TradeState の 2 番目で実行）</span>
+             └─ transfer        <span class="cm">// UnscheduledTransfer [Termination / PartialTermination]（6 番目で実行）</span></code></pre>
+
+      <ul>
+        <li>
+          <strong>複数残存レッグを解約する際のイベント単位</strong>：<code>Qualify_Termination</code>（<code>event-qualification-func.rosetta:L847-L860</code>）は <code>businessEvent -&gt; instruction -&gt; primitiveInstruction only-element</code>（<code>L848</code>）を用いるため、残存 4 本（<code>SMF-T2-CALL</code>, <code>SMF-T2-PUT</code>, <code>SMF-T3-CALL</code>, <code>SMF-T3-PUT</code>）を解約する場合も 1 本につき 1 つの <code>WorkflowStep</code> / <code>BusinessEvent</code> を発行します。
+        </li>
+        <li>
+          <strong>ネット精算金と <code>transfer</code> 省略の許容</strong>：4 本合算のネット解約精算金を 1 本のキャッシュフローで授受する実務では、各レッグに MtM 配分額の <code>transfer</code> を載せるか、代表レッグにネット精算金の <code>transfer</code> を載せて他 3 本は <code>quantityChange(Replace, 0)</code> のみとします（いずれの形も <code>Qualify_Termination</code> の <code>quantityChange only exists or (quantityChange, transfer) only exists</code>［<code>L857-L858</code>］に適合します）。
+        </li>
+      </ul>
     </section>
 
     <!-- Section 3: Pattern A (Single Trade with 2N OptionPayouts) -->
@@ -1278,7 +1352,7 @@ CompareTradeLot(item -&gt; trade -&gt; tradeLot only-element, CompareOp -&gt; Le
         <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
         <ul style="margin-bottom: 0;">
           <li>
-            <strong>権利行使・数量変更・パッケージ制約の型定義</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-common-type.rosetta</code>（<code>Instruction</code> &amp; <code>condition NewTrade</code> L31-L43、<code>ExerciseInstruction</code> &amp; <code>condition IsOptionPayout</code> L129-L142、<code>QuantityChangeInstruction</code> &amp; <code>lotIdentifier</code> L165-L169、<code>TermsChangeInstruction</code> L180-L186、<code>Trade -&gt; condition PackageTrade</code> L316-L318、<code>ExecutionDetails</code> L492-L501）、<code>base-staticdata-identifier-type.rosetta</code>（<code>IdentifiedList</code> L28-L33）、<code>event-workflow-type.rosetta</code>（<code>WorkflowStep -&gt; previousWorkflowStep</code> L46-L47、<code>EventInstruction -&gt; packageInformation</code> L80）、<code>event-common-enum.rosetta</code>（<code>EventIntentEnum -&gt; OptionExercise</code> L44、<code>ClosedStateEnum</code> L175-L182）
+            <strong>権利行使・数量変更・パッケージ制約の型定義</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-common-type.rosetta</code>（<code>Instruction</code> &amp; <code>condition NewTrade</code> L31-L43、<code>ExerciseInstruction</code> &amp; <code>condition IsOptionPayout</code> L129-L142、<code>QuantityChangeInstruction</code> &amp; <code>lotIdentifier</code> L165-L169、<code>TermsChangeInstruction</code> L180-L186、<code>Trade -&gt; condition PackageTrade</code> L316-L318、<code>ExecutionDetails</code> L492-L501）、<code>base-staticdata-identifier-type.rosetta</code>（<code>IdentifiedList</code> L28-L33）、<code>event-workflow-type.rosetta</code>（<code>WorkflowStep -&gt; previousWorkflowStep</code> L46-L47、<code>EventInstruction -&gt; packageInformation</code> L80）、<code>event-common-enum.rosetta</code>（<code>EventIntentEnum -&gt; OptionExercise</code> L44、<code>ClosedStateEnum</code> L175-L182）、<code>product-common-settlement-enum.rosetta</code>（<code>UnscheduledTransferEnum -&gt; PartialTermination / Termination</code> L28, L31）
           </li>
           <li>
             <strong>状態遷移・ロット更新・スケジュール更新関数</strong>：<code>event-common-func.rosetta</code>（<code>QuantityDecreased</code> / <code>QuantityDecreasedToZero</code> L42-L79、<code>Create_Exercise</code> L498-L553、<code>Create_QuantityChange</code> L964-L1020、<code>Create_TermsChange</code> L1021-L1050、<code>Create_PackageExecutionDetails</code> L1965-L1976、<code>Create_BusinessEvent</code> / <code>Create_TradeState</code> L2110-L2250）、<code>event-workflow-func.rosetta</code>（<code>Create_AcceptedWorkflowStepFromInstruction</code> / <code>Create_ProposedWorkflowStep</code> L111-L193）、<code>product-common-settlement-func.rosetta</code>（<code>UpdateAmountForEachMatchingQuantity</code> L8-L38、<code>UpdateQuantityAmountForEachMatchingQuantity</code> L111-L147）、<code>product-template-func.rosetta</code>（<code>FilterTradeLot</code> / <code>ReplaceTradeLot</code> L13-L45）、<code>base-math-func.rosetta</code>（<code>UpdateNonNegativeDatedValues</code> L191-L208）
