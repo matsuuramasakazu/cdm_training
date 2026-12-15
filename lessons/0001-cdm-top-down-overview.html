@@ -207,6 +207,9 @@
                 <li>
                   <strong>マッピング対象項目</strong>：イベント識別子（<code>eventIdentifier</code>）、タイムスタンプ（<code>timestamp</code>）、直前のステップへの参照（<code>previousWorkflowStep</code>）、メッセージヘッダ（<code>messageInformation</code>）。
                 </li>
+                <li>
+                  <strong>業務手続きの前後関係と <code>action</code> の責務</strong>：<code>previousWorkflowStep</code>（<code>event-workflow-type.rosetta:L46-L47</code>）は提案・訂正・承認・却下といった業務ステップ間の監査証跡を繋ぐ後方参照であり、<code>action</code>（<code>New</code> / <code>Correct</code> / <code>Cancel</code>、<code>event-common-enum.rosetta:L19-L22</code>）は誤入力・誤起票の事務訂正・取消に用います（当事者合意による条件変更や中途解約は新規 <code>BusinessEvent</code> で表現）。
+                </li>
               </ul>
             </div>
             <div class="detail-pane" data-pane="tab-rosetta">
@@ -648,6 +651,39 @@
           </div>
         </div>
       </div>
+
+      <div class="callout" style="margin-top: 1.5rem;">
+        <div class="callout-title">🔗 補足：直交する2つの前後関係（Lineage）と責務の境界</div>
+        <p>
+          CDMでは、<strong>業務手続きの遷移（ワークフロー軸：L1）</strong>と<strong>取引状態の遷移（ライフサイクル軸：L2〜L4）</strong>を別々の鎖として分離しています（<code>event-workflow-type.rosetta:L1</code>）。提案の訂正や却下が起きても、承認確定するまで取引スナップショットの鎖は進みません。
+        </p>
+        <table style="margin-bottom: 0;">
+          <thead>
+            <tr>
+              <th style="width: 24%;">対比する観点</th>
+              <th style="width: 38%;">ワークフロー軸（<code>WorkflowStep</code>）</th>
+              <th style="width: 38%;">ライフサイクル軸（<code>BusinessEvent</code> / <code>TradeState</code>）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>前後関係を繋ぐ参照</strong></td>
+              <td><code>previousWorkflowStep</code>（<code>event-workflow-type.rosetta:L46-L47</code>）が直前の業務ステップを参照</td>
+              <td><code>Instruction -&gt; before</code>（<code>event-common-type.rosetta:L34-L35</code>）が変更前の <code>TradeState</code> を参照</td>
+            </tr>
+            <tr>
+              <td><strong>訂正 vs 条件変更</strong></td>
+              <td>誤入力・誤起票の修正は <code>action = Correct</code>（<code>event-common-enum.rosetta:L21</code>）</td>
+              <td>当事者合意による金額・条件変更は <code>action = New</code> の新規 <code>BusinessEvent</code>（<code>quantityChange</code> / <code>termsChange</code>）</td>
+            </tr>
+            <tr>
+              <td><strong>却下・取消 vs 契約消滅</strong></td>
+              <td>提案の却下（<code>rejected</code>）や取消（<code>action = Cancel</code>）では取引状態は進まない</td>
+              <td>合意による解約・満期は <code>after</code> に <code>positionState = Closed</code>（<code>closedState</code> 付）の <code>TradeState</code> を生成</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <!-- Section 4: Docs Discrepancy Warning -->
@@ -843,6 +879,21 @@
           </div>
           <div class="feedback-msg"></div>
         </div>
+
+        <!-- Q4: Correct = index 2 (All options = 36 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="提案ステップ（<code>WS#2</code>）の金額誤入力を承認前に訂正するステップ（<code>WS#3</code>）は、事務訂正として <code>action = ActionEnum -&gt; Correct</code>（<code>event-workflow-func.rosetta:L161-L163</code> の <code>condition CorrectAction</code>）および <code>previousWorkflowStep = WS#2</code>（<code>event-workflow-type.rosetta:L46-L47</code>）を設定します。一方、<code>WS#2</code> は未確定で取引状態を進めていないため、<code>WS#3</code> の <code>proposedEvent -&gt; instruction -&gt; before</code>（および承認確定 <code>WS#4</code> の <code>businessEvent -&gt; instruction -&gt; before</code>、<code>event-common-type.rosetta:L34-L35</code>）はいずれも確定済の <code>TradeState #1</code> を参照します。">
+          <div class="quiz-q-title">
+            Q4. 約定済（<code>WS#1</code> &rarr; <code>TradeState #1</code>）の為替フォワードに対し、一部解約の提案（<code>WS#2</code>）で金額を誤入力したため、承認前に訂正提案（<code>WS#3</code>）を出して承認（<code>WS#4</code>）した。<code>WS#3</code> の設定として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">actionは新規とし直前WS#1と変更前TradeState#1を参照</button>
+            <button class="quiz-option-btn">actionは新規とし直前WS#2と変更前TradeState#2を参照</button>
+            <button class="quiz-option-btn">actionは訂正とし直前WS#2と変更前TradeState#1を参照</button>
+            <button class="quiz-option-btn">actionは訂正とし直前WS#1と変更前TradeState#2を参照</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
       </div>
     </section>
 
@@ -853,8 +904,7 @@
         <ul style="margin-bottom: 0;">
           <li>
             <strong>Rune DSL
-              定義</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-common-type.rosetta</code>（特に
-            L31-L69 の <code>Instruction</code> / <code>BusinessEvent</code>、および L198-L309 の <code>TradeState</code> /
+              定義</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-workflow-type.rosetta</code>（L37-L85 の <code>WorkflowStep</code> / <code>EventInstruction</code>）および <code>event-common-type.rosetta</code>（L31-L69 の <code>Instruction</code> / <code>BusinessEvent</code>、L198-L309 の <code>TradeState</code> /
             <code>Trade</code>）
           </li>
           <li>
