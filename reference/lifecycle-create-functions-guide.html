@@ -613,7 +613,7 @@
       <div class="callout">
         <div class="callout-title">参考：取引外（法的契約・ワークフロー層）の <code>Create_*</code> 関数</div>
         <p style="margin-bottom: 0;">
-          上記の取引ライフサイクル系に加え、法的契約（<code>LegalAgreement</code>）の変更には <code>Create_AgreementEvent</code>（<code>event-common-func.rosetta:L2418</code>）配下の <code>Create_AgreementTermsChange</code> / <code>Create_AgreementPartyChange</code> が、ワークフロー管理（<code>New</code> / <code>Correct</code> / <code>Cancel</code>・提案／承認／却下）には <code>Create_WorkflowStep</code> 群（<code>event-workflow-func.rosetta:L15-L223</code>）がそれぞれ独立した層として定義されています。
+          上記の取引ライフサイクル系に加え、法的契約（<code>LegalAgreement</code>）の変更には <code>Create_AgreementEvent</code>（<code>event-common-func.rosetta:L2418</code>）配下の <code>Create_AgreementTermsChange</code> / <code>Create_AgreementPartyChange</code> が、ワークフロー管理（<code>New</code> / <code>Correct</code> / <code>Cancel</code>・提案／承認／却下）には <code>Create_WorkflowStep</code> 群（<code>event-workflow-func.rosetta:L15-L223</code>）がそれぞれ独立した層として定義されています（ワークフロー層と取引ライフサイクル層の直交 Lineage・要素別責務境界は <a href="./workflow-lifecycle-lineage-guide.html">Reference: ワークフローと取引ライフサイクルの直交 Lineage・責務境界リファレンス</a> を参照）。
         </p>
       </div>
     </section>

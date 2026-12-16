@@ -306,8 +306,14 @@
         <tr>
           <td><strong>ワークフロー遷移・訂正・取消（WorkflowStep）</strong><br />WorkflowStep Action (New / Correct / Cancel) &amp; Proposal Flow</td>
           <td><code>WorkflowStep</code> / <code>ActionEnum</code><br /><code>Create_WorkflowStep</code><br /><code>Create_ProposedWorkflowStep</code> / <code>Create_AcceptedWorkflowStep*</code> / <code>Create_RejectedWorkflowStep</code></td>
-          <td>経済イベント（<code>BusinessEvent</code>）の外側で、記録管理（<code>New</code> / <code>Correct</code> / <code>Cancel</code>）と提案・承認・却下プロセスを管理する層。確定済み <code>businessEvent</code> の誤記訂正は <code>action: Correct</code>（訂正後 <code>businessEvent</code> あり）、誤登録の撤回は <code>action: Cancel</code>（<code>businessEvent</code> なし、後続遷移不可）で表す。未確定の <code>proposedEvent</code> に対しては <code>Correct</code> で修正でき、不成立は <code>rejected: True</code> で表す。</td>
+          <td>経済イベント（<code>BusinessEvent</code>）の外側で、記録管理（<code>New</code> / <code>Correct</code> / <code>Cancel</code>）と提案・承認・却下プロセスを管理する層。確定済み <code>businessEvent</code> の誤記訂正は <code>action: Correct</code>（訂正後 <code>businessEvent</code> あり）、誤登録の撤回は <code>action: Cancel</code>（<code>businessEvent</code> なし、後続遷移不可）で表す。未確定の <code>proposedEvent</code> に対しては <code>Correct</code> で修正でき、不成立は <code>rejected: True</code> で表す（なお現行 <code>WorkflowStep</code> では <code>Cancel</code>・<code>rejected = True</code> 時に <code>condition WorkflowStepStatus</code> と <code>required choice</code> が干渉する点に注意）。</td>
           <td><span class="cite-badge">event-workflow-type.rosetta:L37-L67</span><br /><span class="cite-badge">event-workflow-func.rosetta:L15-L221</span><br /><span class="cite-badge">event-common-enum.rosetta:L19-L22</span></td>
+        </tr>
+        <tr>
+          <td><strong>直交する 2 本の前後関係（Lineage）とイベント命令の橋渡し</strong><br />Orthogonal Lineage (Workflow vs Trade State) &amp; EventInstruction</td>
+          <td><code>previousWorkflowStep</code><br /><code>Instruction -&gt; before</code> / <code>after</code><br /><code>EventInstruction</code><br /><code>WorkflowStepApproval</code> / <code>WorkflowState</code></td>
+          <td>CDM では <code>WorkflowStep -&gt; previousWorkflowStep</code>（業務手続き・監査証跡の鎖）と <code>Instruction -&gt; before</code> / <code>BusinessEvent -&gt; after</code>（取引スナップショットの鎖）を互いに直交する 2 軸で管理する（<code>event-workflow-type.rosetta:L1</code>）。<code>EventInstruction</code> は <code>proposedEvent</code> の型であり同時に <code>BusinessEvent</code> の親型として両軸を橋渡しし、複数当事者の個別承認は <code>approval (WorkflowStepApproval)</code>、外部インフラ向け状態表示は <code>workflowState (WorkflowState)</code>、イベント単位の版管理は <code>eventIdentifier</code>（取引契約 ID の <code>Trade -&gt; tradeIdentifier</code> とは別責務）が担う。</td>
+          <td><span class="cite-badge">event-workflow-type.rosetta:L1, L29-L97</span><br /><span class="cite-badge">event-common-type.rosetta:L31-L68</span><br /><span class="cite-badge">base-staticdata-identifier-type.rosetta:L8-L26</span></td>
         </tr>
         <tr>
           <td><strong>NDF / NDS フィキシング・リセット命令と単一通貨差金決済</strong><br />NDF / NDS Fixing Reset &amp; Single-Currency Cash Transfer</td>

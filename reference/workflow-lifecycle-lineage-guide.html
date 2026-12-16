@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ワークフローと取引ライフサイクルの直交 Lineage・責務境界リファレンス | CDM Reference</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="../lessons/index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="../lessons/index.html">カリキュラム一覧</a>
+        <a href="./rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="./glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Reference Document · Workflow &amp; Lifecycle Lineage Cheat Sheet</div>
+      <h1>ワークフローと取引ライフサイクルの直交 Lineage・責務境界リファレンス</h1>
+      <p class="lesson-subtitle">
+        CDM における<strong>「業務手続き・メッセージの前後関係（ワークフロー軸：<code>WorkflowStep</code>）」</strong>と<strong>「取引データの状態遷移の前後関係（ライフサイクル軸：<code>BusinessEvent</code> / <code>TradeState</code>）」</strong>の直交構造、<code>EventInstruction</code> による橋渡し、各要素の責務範囲・責務外境界、および <code>Create_*WorkflowStep</code> 関数群の早見表です。
+      </p>
+    </header>
+
+    <!-- Section 1: Overview Diagram -->
+    <section id="overview-diagram">
+      <h2>1. 全体像：直交する 2 本の前後関係（Lineage）と <code>EventInstruction</code> による橋渡し</h2>
+      <p>
+        <code>event-workflow-type.rosetta:L1</code> のネームスペース定義に <code>Workflow concepts (orthogonal to business event)</code> と明記されている通り、CDM では業務プロセスと取引状態遷移を互いに直交する 2 本の鎖（Lineage）として分離しています。提案の訂正（<code>WS#1</code> &rarr; <code>WS#2</code>）や提案の却下（<code>WS#4</code> &rarr; <code>WS#5</code>）が起きても、ワークフロー軸の監査証跡は進む一方で、承認確定（<code>businessEvent</code> 生成）に至るまでライフサイクル軸の取引スナップショット（<code>TradeState</code>）は進みません。
+      </p>
+
+      <div class="lineage-diagram" role="figure" aria-label="直交する2本の前後関係（ワークフロー軸とライフサイクル軸）の全体像">
+        <div class="lineage-diagram-header">
+          <span class="lineage-diagram-title">全体像：直交する 2 本の前後関係（Lineage）— FX Forward 約定・一部解約の提案／訂正／却下／承認例</span>
+          <div class="lineage-legend">
+            <span class="lineage-legend-item"><span class="lineage-swatch wf"></span><code>previousWorkflowStep</code>（後方参照）</span>
+            <span class="lineage-legend-item"><span class="lineage-swatch after"></span><code>businessEvent -&gt; after</code>（新実体生成）</span>
+            <span class="lineage-legend-item"><span class="lineage-swatch before"></span><code>Instruction -&gt; before</code>（後方参照）</span>
+          </div>
+        </div>
+        <div class="lineage-diagram-body">
+          <svg class="lineage-svg" viewBox="0 0 960 362" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="wlg-arrow-wf" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#2874a6" />
+              </marker>
+              <marker id="wlg-arrow-after" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e7e34" />
+              </marker>
+              <marker id="wlg-arrow-before" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#b7791f" />
+              </marker>
+            </defs>
+
+            <!-- Lane 1: Workflow Lineage -->
+            <rect x="12" y="10" width="936" height="134" rx="8" fill="#f8fbfd" stroke="#2874a6" stroke-width="1.2" stroke-dasharray="5 3" />
+            <text x="24" y="30" font-size="12" font-weight="700" fill="#1b4f72">軸 1：ワークフロー遷移（業務手続き・監査証跡の鎖） — WorkflowStep -&gt; previousWorkflowStep で直前ステップを後方参照</text>
+
+            <!-- WS#1 -->
+            <rect x="28" y="46" width="112" height="82" rx="6" fill="#ffffff" stroke="#2874a6" stroke-width="1.2" />
+            <text x="84" y="66" text-anchor="middle" font-size="12" font-weight="700" fill="#1b4f72">WS#1</text>
+            <text x="84" y="84" text-anchor="middle" font-size="11" fill="#1f2428">約定提案 (New)</text>
+            <text x="84" y="102" text-anchor="middle" font-size="10" font-family="Consolas, monospace" fill="#586069">proposedEvent</text>
+            <text x="84" y="118" text-anchor="middle" font-size="9.5" fill="#586069">before なし</text>
+
+            <!-- WS#2 -->
+            <rect x="156" y="46" width="112" height="82" rx="6" fill="#ffffff" stroke="#2874a6" stroke-width="1.2" />
+            <text x="212" y="66" text-anchor="middle" font-size="12" font-weight="700" fill="#1b4f72">WS#2</text>
+            <text x="212" y="84" text-anchor="middle" font-size="11" fill="#1f2428">提案訂正 (Correct)</text>
+            <text x="212" y="102" text-anchor="middle" font-size="10" font-family="Consolas, monospace" fill="#586069">proposedEvent</text>
+            <text x="212" y="118" text-anchor="middle" font-size="9.5" fill="#586069">誤入力修正</text>
+
+            <!-- WS#3 -->
+            <rect x="284" y="46" width="112" height="82" rx="6" fill="#edf7f0" stroke="#1e7e34" stroke-width="1.6" />
+            <text x="340" y="66" text-anchor="middle" font-size="12" font-weight="700" fill="#145523">WS#3</text>
+            <text x="340" y="84" text-anchor="middle" font-size="11" font-weight="600" fill="#145523">承認・確定</text>
+            <text x="340" y="102" text-anchor="middle" font-size="10" font-family="Consolas, monospace" fill="#145523">businessEvent</text>
+            <text x="340" y="118" text-anchor="middle" font-size="9.5" fill="#145523">約定イベント成立</text>
+
+            <!-- WS#4 -->
+            <rect x="412" y="46" width="112" height="82" rx="6" fill="#ffffff" stroke="#2874a6" stroke-width="1.2" />
+            <text x="468" y="66" text-anchor="middle" font-size="12" font-weight="700" fill="#1b4f72">WS#4</text>
+            <text x="468" y="84" text-anchor="middle" font-size="11" fill="#1f2428">一部解約提案</text>
+            <text x="468" y="102" text-anchor="middle" font-size="10" font-family="Consolas, monospace" fill="#586069">proposedEvent</text>
+            <text x="468" y="118" text-anchor="middle" font-size="9.5" fill="#586069">action: New</text>
+
+            <!-- WS#5 -->
+            <rect x="540" y="46" width="112" height="82" rx="6" fill="#fdf0f0" stroke="#c0392b" stroke-width="1.4" />
+            <text x="596" y="66" text-anchor="middle" font-size="12" font-weight="700" fill="#7c1f16">WS#5</text>
+            <text x="596" y="84" text-anchor="middle" font-size="11" font-weight="600" fill="#7c1f16">提案却下</text>
+            <text x="596" y="102" text-anchor="middle" font-size="10" font-family="Consolas, monospace" fill="#7c1f16">rejected: True</text>
+            <text x="596" y="118" text-anchor="middle" font-size="9.5" fill="#7c1f16">承認不可で終端</text>
+
+            <!-- Branch gap note between WS#5 and WS#6 -->
+            <line x1="672" y1="54" x2="672" y2="120" stroke="#c8c3b8" stroke-width="1" stroke-dasharray="3 3" />
+            <text x="672" y="136" text-anchor="middle" font-size="9.5" fill="#586069">却下で終端 / 新規再起票</text>
+
+            <!-- WS#6 -->
+            <rect x="692" y="46" width="112" height="82" rx="6" fill="#ffffff" stroke="#2874a6" stroke-width="1.2" />
+            <text x="748" y="66" text-anchor="middle" font-size="12" font-weight="700" fill="#1b4f72">WS#6</text>
+            <text x="748" y="84" text-anchor="middle" font-size="11" fill="#1f2428">一部解約再提案</text>
+            <text x="748" y="102" text-anchor="middle" font-size="10" font-family="Consolas, monospace" fill="#586069">proposedEvent</text>
+            <text x="748" y="118" text-anchor="middle" font-size="9.5" fill="#586069">action: New</text>
+
+            <!-- WS#7 -->
+            <rect x="820" y="46" width="112" height="82" rx="6" fill="#edf7f0" stroke="#1e7e34" stroke-width="1.6" />
+            <text x="876" y="66" text-anchor="middle" font-size="12" font-weight="700" fill="#145523">WS#7</text>
+            <text x="876" y="84" text-anchor="middle" font-size="11" font-weight="600" fill="#145523">承認・確定</text>
+            <text x="876" y="102" text-anchor="middle" font-size="10" font-family="Consolas, monospace" fill="#145523">businessEvent</text>
+            <text x="876" y="118" text-anchor="middle" font-size="9.5" fill="#145523">一部解約が成立</text>
+
+            <!-- Horizontal backward reference arrows (previousWorkflowStep) -->
+            <line x1="156" y1="87" x2="143" y2="87" stroke="#2874a6" stroke-width="1.8" marker-end="url(#wlg-arrow-wf)" />
+            <line x1="284" y1="87" x2="271" y2="87" stroke="#2874a6" stroke-width="1.8" marker-end="url(#wlg-arrow-wf)" />
+            <line x1="412" y1="87" x2="399" y2="87" stroke="#2874a6" stroke-width="1.8" marker-end="url(#wlg-arrow-wf)" />
+            <line x1="540" y1="87" x2="527" y2="87" stroke="#2874a6" stroke-width="1.8" marker-end="url(#wlg-arrow-wf)" />
+            <line x1="820" y1="87" x2="807" y2="87" stroke="#2874a6" stroke-width="1.8" marker-end="url(#wlg-arrow-wf)" />
+
+            <!-- Middle Bridge Zone -->
+            <rect x="16" y="156" width="310" height="46" rx="6" fill="#fff8eb" stroke="#b7791f" stroke-width="1.2" />
+            <text x="24" y="175" font-size="9.5" font-weight="700" fill="#7c5210">橋渡し：EventInstruction（event-workflow-type.rosetta:L72）</text>
+            <text x="24" y="192" font-size="9.5" fill="#586069">proposedEvent と BusinessEvent 親型が共通の命令構造を共有</text>
+
+            <rect x="522" y="160" width="172" height="36" rx="6" fill="#fdf0f0" stroke="#c0392b" stroke-width="1" />
+            <text x="608" y="175" text-anchor="middle" font-size="10" font-weight="600" fill="#7c1f16">WS#5 却下 (rejected: True)</text>
+            <text x="608" y="189" text-anchor="middle" font-size="9.5" fill="#7c1f16">取引状態は TradeState #1 のまま</text>
+
+            <!-- Lane 2: Trade State Lineage -->
+            <rect x="12" y="214" width="936" height="138" rx="8" fill="#fffdf8" stroke="#b7791f" stroke-width="1.2" />
+            <text x="24" y="341" font-size="12" font-weight="700" fill="#7c5210">軸 2：取引ライフサイクル遷移（取引状態の鎖） — BusinessEvent が Instruction -&gt; before（後方参照）と after（新実体）を対で保持</text>
+
+            <!-- TradeState #1 -->
+            <rect x="248" y="236" width="184" height="82" rx="6" fill="#ffffff" stroke="#1b4f72" stroke-width="1.6" />
+            <text x="340" y="258" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1b4f72">TradeState #1</text>
+            <text x="340" y="278" text-anchor="middle" font-size="11" fill="#1f2428">約定済 (Executed)</text>
+            <text x="340" y="297" text-anchor="middle" font-size="10" font-family="Consolas, monospace" fill="#586069">[metadata key]</text>
+            <text x="340" y="311" text-anchor="middle" font-size="9.5" fill="#586069">新規約定で誕生（鎖の始点）</text>
+
+            <!-- TradeState #2 -->
+            <rect x="768" y="236" width="170" height="82" rx="6" fill="#ffffff" stroke="#1b4f72" stroke-width="1.6" />
+            <text x="853" y="258" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1b4f72">TradeState #2</text>
+            <text x="853" y="278" text-anchor="middle" font-size="11" fill="#1f2428">一部解約後（残高減少）</text>
+            <text x="853" y="297" text-anchor="middle" font-size="10" font-family="Consolas, monospace" fill="#586069">[metadata key]</text>
+            <text x="853" y="311" text-anchor="middle" font-size="9.5" fill="#586069">新スナップショット実体</text>
+
+            <!-- Vertical after creation arrows -->
+            <line x1="340" y1="128" x2="340" y2="232" stroke="#1e7e34" stroke-width="2" marker-end="url(#wlg-arrow-after)" />
+            <text x="348" y="174" font-size="10.5" font-weight="700" fill="#145523">after 実体生成</text>
+            <text x="348" y="189" font-size="9.5" fill="#586069">before なし (NewTrade)</text>
+
+            <line x1="876" y1="128" x2="876" y2="232" stroke="#1e7e34" stroke-width="2" marker-end="url(#wlg-arrow-after)" />
+            <text x="868" y="174" text-anchor="end" font-size="10.5" font-weight="700" fill="#145523">after 実体生成</text>
+            <text x="868" y="189" text-anchor="end" font-size="9.5" fill="#586069">新スナップショット</text>
+
+            <!-- Dashed gold before reference arrows (zero crossing) -->
+            <polyline points="468,128 468,252 436,252" fill="none" stroke="#b7791f" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#wlg-arrow-before)" />
+            <text x="476" y="256" font-size="9.5" fill="#7c5210">WS#4（提案）の before 参照（未確定）</text>
+
+            <polyline points="748,128 748,280 436,280" fill="none" stroke="#b7791f" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#wlg-arrow-before)" />
+            <text x="590" y="275" text-anchor="middle" font-size="9.5" fill="#7c5210">WS#6（再提案）の before 参照（未確定）</text>
+
+            <line x1="768" y1="306" x2="436" y2="306" stroke="#b7791f" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#wlg-arrow-before)" />
+            <text x="600" y="301" text-anchor="middle" font-size="9.5" font-weight="600" fill="#7c5210">WS#7（確定）の businessEvent -&gt; instruction -&gt; before 参照</text>
+          </svg>
+          <p class="lineage-caption">
+            <strong>読み方のポイント</strong>：<code>WS#1</code>〜<code>WS#5</code> や <code>WS#6</code>〜<code>WS#7</code> は <code>previousWorkflowStep</code>（青実線）で業務手続きの監査証跡を繋ぎます。一方、取引状態（<code>TradeState</code>）の鎖は確定イベント（<code>WS#3</code>・<code>WS#7</code>）でのみ新しいスナップショット実体（<code>after</code>、緑実線）を生成し、変更前状態は <code>Instruction -&gt; before</code>（金破線）で参照します。なお、<code>WS#5</code> のように却下された提案の後ろには <code>Create_ProposedWorkflowStep</code>（<code>event-workflow-func.rosetta:L165-L167</code> の <code>condition NewAction</code>）で直接繋げないため、再提案 <code>WS#6</code> は <code>action: New</code> として新規（または確定済 <code>WS#3</code> 参照）で起票します。
+          </p>
+        </div>
+      </div>
+
+      <div class="callout">
+        <div class="callout-title">責務の切り分けを一目で確認する 3 つの境界線</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>「訂正（<code>ActionEnum -&gt; Correct</code>）」 vs 「条件変更（<code>TermsChange</code> / <code>QuantityChange</code>）」</strong>：誤入力・誤起票ステップの修正はワークフロー軸（<code>action = Correct</code>、<code>previousWorkflowStep</code> で誤ステップ参照）、当事者合意による金額・条件変更はライフサイクル軸（<code>action = New</code> の新規 <code>BusinessEvent</code> で <code>before</code> 参照）。</li>
+          <li><strong>「却下・取消（<code>rejected</code> / <code>action = Cancel</code>）」 vs 「契約消滅（<code>TradeState -&gt; state -&gt; closedState</code>）」</strong>：提案却下や誤イベント取消はワークフロー軸の処理であり取引状態を進めない。合意解約・満期・更改による旧契約終了はライフサイクル軸で <code>positionState = Closed</code> かつ <code>closedState</code> 付きの <code>TradeState</code> を <code>after</code> に生成する。</li>
+          <li><strong>「<code>previousWorkflowStep</code>」 vs 「<code>Instruction -&gt; before</code>」</strong>：前者は「どの業務手続き（<code>WorkflowStep</code>）の次か」を辿る鎖、後者は「どの取引状態（<code>TradeState</code>）から変化したか」を辿る鎖。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 2: Element Responsibility Matrix -->
+    <section id="element-responsibilities">
+      <h2>2. ワークフロー軸・橋渡し・ライフサイクル軸の要素別 責務早見表</h2>
+      <p>
+        前後関係の表現に関わる主要要素について、「責務の範囲（何をするか）」と「責務の範囲外（何をしないか）」を一次ソース定義箇所と対応付けて整理します。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 11%;">区分</th>
+            <th style="width: 21%;">要素（型・属性）</th>
+            <th style="width: 31%;">責務の範囲（何をするか）</th>
+            <th style="width: 22%;">責務の範囲外（何をしないか）</th>
+            <th style="width: 15%;">一次ソース根拠</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>軸 1</strong><br />ワークフロー</td>
+            <td><code>WorkflowStep</code> / <code>Workflow</code></td>
+            <td>1 回の業務アクション（提案・訂正・承認・却下・取消・確定通知）を包む <code>[metadata key]</code> 付きノードと、その配列コンテナ（<code>Workflow -&gt; steps</code>）。</td>
+            <td>取引の金額計算や契約状態の更新そのもの。</td>
+            <td><span class="cite-badge">event-workflow-type.rosetta:L37-L70</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 1</strong><br />ワークフロー</td>
+            <td><code>previousWorkflowStep</code><br /><code>[metadata reference]</code></td>
+            <td>直前ステップを <code>as-key</code> で参照し、①同一イベント内の手続き履歴と ②連続する別イベントの業務連鎖（例：約定 &rarr; 契約成立）を繋ぐ後方参照ポインタ。</td>
+            <td>変更対象の <code>TradeState</code>（取引スナップショット）の指定。</td>
+            <td><span class="cite-badge">event-workflow-type.rosetta:L46-L47</span><br /><span class="cite-badge">event-workflow-func.rosetta:L24, L62-L63</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 1</strong><br />ワークフロー</td>
+            <td><code>proposedEvent</code> /<br /><code>businessEvent</code> /<br /><code>rejected</code></td>
+            <td>ステップが「未確定の提案（<code>EventInstruction</code>）」「確定済（<code>BusinessEvent</code> / <code>CounterpartyPositionBusinessEvent</code>）」「却下（<code>rejected = True</code>）」のいずれにあるかを排他的に表す（<code>condition WorkflowStepStatus</code>）。</td>
+            <td><code>proposedEvent</code> や <code>rejected</code> は取引状態（<code>TradeState</code>）を進めない。</td>
+            <td><span class="cite-badge">event-workflow-type.rosetta:L41-L44, L58-L66</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 1</strong><br />ワークフロー</td>
+            <td><code>action</code><br />(<code>ActionEnum</code>:<br /><code>New</code> / <code>Correct</code> / <code>Cancel</code>)</td>
+            <td>事務・電文起票レベルの新規・訂正・取消を表し、関数内 <code>condition</code> で許可遷移を統制する（初回は <code>New</code> のみ、提案修正は <code>Correct</code>、<code>Cancel</code> 後は後続不可）。</td>
+            <td>当事者合意による契約条件変更（Amendment）や中途解約（Termination）。これらは <code>action = New</code> の新規 <code>BusinessEvent</code> で表す。</td>
+            <td><span class="cite-badge">event-common-enum.rosetta:L19-L22</span><br /><span class="cite-badge">event-workflow-func.rosetta:L29-L42, L161-L167</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 1</strong><br />ワークフロー</td>
+            <td><code>approval</code><br />(<code>WorkflowStepApproval</code>)</td>
+            <td>複数当事者が関わるステップにおける各当事者（<code>party</code>）ごとの承認／否認（<code>approved</code>）・却下理由（<code>rejectedReason</code>）・時刻（<code>timestamp</code>）の個別ログ。</td>
+            <td>ステップ全体の確定（<code>businessEvent</code> 格納）そのもの。</td>
+            <td><span class="cite-badge">event-workflow-type.rosetta:L29-L35, L45</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 1</strong><br />ワークフロー</td>
+            <td><code>nextEvent</code><br />(<code>EventInstruction</code>)</td>
+            <td>現ステップ完了後に実行予定の後続イベントの事前合意・予告ヒント（例：FpML の <code>intentToClear</code> 等）。</td>
+            <td>すでに実行された履歴のリンク（Lineage）や通常の提案承認フロー。</td>
+            <td><span class="cite-badge">event-workflow-type.rosetta:L48, L59-L62</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 1</strong><br />ワークフロー</td>
+            <td><code>eventIdentifier</code> /<br /><code>timestamp</code> /<br /><code>workflowState</code> /<br /><code>messageInformation</code></td>
+            <td>イベント ID と版番号（<code>AssignedIdentifier -&gt; version</code>）、複数時点の日時と区分（<code>EventTimestampQualificationEnum</code>）、外部インフラ（DTCC TIW・CME 等）向けステータス（<code>WorkflowStatusEnum</code>）・コメント、電文ヘッダ。</td>
+            <td>取引自体の ID（<code>Trade -&gt; tradeIdentifier</code>）とは別責務。<code>workflowState</code> は補助表示であり構造的遷移の代替ではない。</td>
+            <td><span class="cite-badge">event-workflow-type.rosetta:L49-L51, L56, L87-L97, L121-L130</span><br /><span class="cite-badge">base-staticdata-identifier-type.rosetta:L8-L26</span></td>
+          </tr>
+          <tr>
+            <td><strong>橋渡し</strong></td>
+            <td><code>EventInstruction</code></td>
+            <td><code>BusinessEvent</code> を生成するための入力仕様（<code>intent</code>, <code>eventDate</code>, <code>effectiveDate</code>, <code>packageInformation</code>, <code>instruction</code>）の器。<code>proposedEvent</code> の型であり、同時に <code>BusinessEvent</code> の親型。</td>
+            <td>遷移結果（<code>after</code>）や自動判定ラベル（<code>eventQualifier</code>）の保持。</td>
+            <td><span class="cite-badge">event-workflow-type.rosetta:L72-L85</span><br /><span class="cite-badge">event-workflow-func.rosetta:L135-L141</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 2</strong><br />ライフサイクル</td>
+            <td><code>BusinessEvent</code><br />(<code>extends EventInstruction</code>)</td>
+            <td>確定した 1 つの不可分（Atomic）な状態遷移。親から引き継ぐ <code>instruction (0..*)</code>（入力群）と <code>after TradeState (0..*)</code>（出力結果群）を対で保持し、<code>eventDate</code> 必須制約と <code>eventQualifier</code> を持つ。</td>
+            <td>承認・却下・訂正電文や送受信時刻などの業務手続き情報。</td>
+            <td><span class="cite-badge">event-common-type.rosetta:L60-L68</span><br /><span class="cite-badge">event-common-func.rosetta:L2110-L2142</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 2</strong><br />ライフサイクル</td>
+            <td><code>Instruction</code> &amp;<br /><code>before</code><br /><code>[metadata reference]</code></td>
+            <td>1 取引単位の「変更前 <code>TradeState</code> への後方参照（<code>before</code>）＋ 操作命令（<code>primitiveInstruction</code>）」のペア。<code>condition NewTrade</code> により <code>execution</code> 存在と <code>before</code> 不在が同値（鎖の始点）。</td>
+            <td>複数取引をまたぐ統合処理（親の <code>instruction (0..*)</code> リストの責務）および <code>before</code> 実体の再格納。</td>
+            <td><span class="cite-badge">event-common-type.rosetta:L31-L43</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 2</strong><br />ライフサイクル</td>
+            <td><code>PrimitiveInstruction</code></td>
+            <td><code>before</code> に適用する 13 種の基本操作指定。<code>Create_TradeState</code> が固定順序で適用し、1 対 N 分岐は <code>condition ExclusiveSplitPrimitive</code> により <code>split -&gt; breakdown</code> 内へ閉じ込める。</td>
+            <td>イベント種別名の直接宣言（命令・結果・<code>intent</code> から <code>Qualify_*</code> が判定）。</td>
+            <td><span class="cite-badge">event-common-type.rosetta:L37-L39, L45-L58</span><br /><span class="cite-badge">event-common-func.rosetta:L2147-L2250</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 2</strong><br />ライフサイクル</td>
+            <td><code>BusinessEvent -&gt; after</code><br />(<code>TradeState</code>)</td>
+            <td>イベント実行結果として新規生成される取引スナップショットの完全実体（<code>[metadata key]</code> を持ち、次イベントの <code>before</code> から参照される）。</td>
+            <td>既存 <code>TradeState</code> の破壊的上書き。</td>
+            <td><span class="cite-badge">event-common-type.rosetta:L65, L198-L206</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 2</strong><br />ライフサイクル</td>
+            <td><code>TradeState -&gt; state</code><br />(<code>positionState</code>, <code>closedState</code>)</td>
+            <td>そのスナップショット時点のポジション段階（<code>Executed</code> / <code>Formed</code> / <code>Settled</code> / <code>Closed</code>）と閉鎖理由（<code>Terminated</code> / <code>Novated</code> / <code>Exercised</code> / <code>Expired</code> 等）。鎖の終端を示す。</td>
+            <td>ワークフローの承認状態（Pending / Rejected 等）。</td>
+            <td><span class="cite-badge">event-common-type.rosetta:L202, L235-L241</span><br /><span class="cite-badge">event-common-enum.rosetta:L175-L182</span></td>
+          </tr>
+          <tr>
+            <td><strong>軸 2</strong><br />ライフサイクル</td>
+            <td><code>TradeState</code> 配下の 4 履歴<br />(<code>resetHistory</code> 等)</td>
+            <td>単一取引に蓄積された Fixing・決済・離散観測・時価評価の実績ログ（<code>before</code> から引き継いで追記、<code>valuationHistory</code> のみ <code>replace</code> 可）。</td>
+            <td>イベント間の前後リンクそのもの（リンクは <code>before</code> と <code>after</code> の組）。</td>
+            <td><span class="cite-badge">event-common-type.rosetta:L203-L206</span><br /><span class="cite-badge">event-common-func.rosetta:L1151-L1170</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 3: WorkflowStep Creation Functions & Caveats -->
+    <section id="workflow-functions">
+      <h2>3. ワークフロー層 <code>Create_*WorkflowStep</code> 関数群と一次ソース上の注意点</h2>
+      <p>
+        ワークフロー軸の遷移は <code>event-workflow-func.rosetta</code> の 6 関数で定義されています（内側の取引状態遷移を実行する <code>Create_BusinessEvent</code>・<code>Create_TradeState</code>・13 プリミティブ遷移関数の実装構造は <a href="./lifecycle-create-functions-guide.html">Reference: ライフサイクル Create_* 関数 &amp; PrimitiveInstruction 構造リファレンス</a> を参照）。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 31%;">関数名（行番号）</th>
+            <th style="width: 17%;"><code>output</code> 型</th>
+            <th style="width: 52%;">役割と主な事前条件（<code>condition</code>）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>Create_WorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L15-L66</span></td>
+            <td><code>WorkflowStep (1..1)</code></td>
+            <td>確定済 <code>businessEvent</code> の新規起票（<code>New</code>）、訂正（<code>Correct</code>）、または取消（<code>Cancel</code>：<code>businessEvent</code> なし）。直前ステップがある場合は <code>businessEvent</code> 必須かつ <code>action &lt;&gt; Cancel</code>（<code>L29-L42</code>）。</td>
+          </tr>
+          <tr>
+            <td><code>Create_ProposedWorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L146-L193</span></td>
+            <td><code>WorkflowStep (1..1)</code></td>
+            <td>未確定提案（<code>proposedEvent</code>）の起票または訂正。直前なし・直前確定済なら <code>action = New</code> のみ（<code>condition NewAction</code>, <code>L165-L167</code>）、直前が提案中（<code>New</code> / <code>Correct</code>）なら <code>action = Correct</code> のみ（<code>condition CorrectAction</code>, <code>L161-L163</code>）。</td>
+          </tr>
+          <tr>
+            <td><code>Create_AcceptedWorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L68-L109</span></td>
+            <td><code>WorkflowStep (1..1)</code></td>
+            <td>別途生成済みの <code>businessEvent</code> を受け取り、提案ステップ（<code>proposedEvent</code> 存在、未取消・未却下：<code>L81-L88</code>）を承認確定ステップへ遷移させ、<code>previousWorkflowStep</code> を接続。</td>
+          </tr>
+          <tr>
+            <td><code>Create_AcceptedWorkflowStepFromInstruction</code><br /><span class="cite-badge">event-workflow-func.rosetta:L111-L145</span></td>
+            <td><code>WorkflowStep (1..1)</code></td>
+            <td>提案ステップ内の <code>proposedEvent</code>（<code>EventInstruction</code>）を直接 <code>Create_BusinessEvent</code>（<code>L136-L141</code>）へ渡して <code>businessEvent</code> を自動生成し、承認確定ステップを返す。</td>
+          </tr>
+          <tr>
+            <td><code>Create_RejectedWorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L195-L221</span></td>
+            <td><code>WorkflowStep (1..1)</code></td>
+            <td>提案ステップ（<code>condition ProposedEventExists</code>, <code>L205-L206</code>）を却下し、<code>rejected = True</code> と <code>previousWorkflowStep</code> を設定したステップを返す（<code>businessEvent</code> / <code>proposedEvent</code> なし）。</td>
+          </tr>
+          <tr>
+            <td><code>Create_Workflow</code><br /><span class="cite-badge">event-workflow-func.rosetta:L223-L228</span></td>
+            <td><code>Workflow (1..1)</code></td>
+            <td>複数の <code>WorkflowStep (1..*)</code> を一連の <code>Workflow -&gt; steps</code> コンテナへまとめる。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">⚠️ 一次ソース内の仕様上の注意点：<code>WorkflowStep</code> の 2 つの <code>condition</code> の干渉</div>
+        <p style="margin-bottom: 0;">
+          <code>event-workflow-type.rosetta:L58-L63</code> の <code>condition WorkflowStepStatus</code>、<code>Create_RejectedWorkflowStep</code>（<code>event-workflow-func.rosetta:L195-L221</code>）、および <code>Create_WorkflowStep</code> の <code>Cancel</code> 仕様コメント（<code>L25</code>）は、却下ステップ（<code>rejected = True</code>）と取消ステップ（<code>action = Cancel</code>）において <code>businessEvent</code>・<code>proposedEvent</code> が不在であることを前提としています。一方、直後の <code>condition CounterpartyPositionBusinessEventOrBusinessEventOrProposedEventChoice</code>（<code>event-workflow-type.rosetta:L65-L66</code>）は <code>required choice counterpartyPositionBusinessEvent, businessEvent, proposedEvent</code>（3 属性のいずれか 1 つ必須）と定義されているため、却下・取消ステップに型バリデーションをそのまま適用すると両制約が干渉しうる点に留意してください。
+        </p>
+      </div>
+
+      <div class="callout">
+        <div class="callout-title">関連レッスン・リファレンス</div>
+        <ul style="margin-bottom: 0;">
+          <li><a href="../lessons/0001-cdm-top-down-overview.html">Lesson 0001（トップダウン全体鳥瞰図）</a>：L1〜L6 の全体構成と 2 軸の簡潔な対比・記憶定着クイズ（Q4）</li>
+          <li><a href="../lessons/0009-lifecycle-foundation-and-cross-product-events.html#workflow-lineage">Lesson 0009（ライフサイクル共通基盤・セクション 6）</a>：<code>New</code> / <code>Correct</code> / <code>Cancel</code> と提案・承認・却下フローの実務適用と演習</li>
+          <li><a href="./lifecycle-create-functions-guide.html">Reference: ライフサイクル Create_* 関数 &amp; PrimitiveInstruction 構造リファレンス</a>：内側の <code>Create_BusinessEvent</code>・<code>Create_TradeState</code>・13 プリミティブ遷移関数と命令ビルダーの実装構造</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="lesson-footer">
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>

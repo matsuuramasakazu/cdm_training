@@ -54,8 +54,10 @@
 - 一方、直後の `condition CounterpartyPositionBusinessEventOrBusinessEventOrProposedEventChoice`（`event-workflow-type.rosetta:L65-L66`）は `required choice counterpartyPositionBusinessEvent, businessEvent, proposedEvent`（3 属性のいずれか 1 つ必須）となっており、却下・取消ステップのバリデーション時に両制約が干渉しうる不整合が現行 `.rosetta` 内に存在する。
 
 ## Implications
-- **Lesson 0001 と学習記録の役割分担**:
-  - `lessons/0001-cdm-top-down-overview.html` は全体鳥瞰図としての読みやすさを保つため、L1 `WorkflowStep` 解説への 1 項目補足、Section 3 末尾へのコンパクトな 3 行比較表（「直交する2つの前後関係と責務の境界」）、および Section 6 の記憶定着クイズ Q4（一部解約の提案訂正シナリオ）に凝縮して反映した。
-  - 各要素の網羅的な責務一覧・関数制約・`WorkflowStep` 内の `condition` 干渉といった詳細仕様は本記録（LR-0006）に保持し、Phase 4 のライフサイクル・ワークフロー実装検討時の基準とする。
+- **ドキュメント間の役割分担（反映済）**:
+  - `lessons/0001-cdm-top-down-overview.html`（全体鳥瞰図）：L1 `WorkflowStep` 解説への 1 項目補足、Section 3 末尾へのコンパクトな 3 行比較表と詳細先リンク、および Section 6 の記憶定着クイズ Q4（一部解約の提案訂正シナリオ）に凝縮。
+  - `lessons/0009-lifecycle-foundation-and-cross-product-events.html`（Phase 4 共通基盤）：Section 6（`#workflow-lineage`）に「全体像：直交する 2 本の前後関係（Lineage）の図」（共有 SVG コンポーネント）、`EventInstruction` 橋渡しと補助要素の要点、および `Cancel` に加え `rejected = True` も `required choice` と干渉する一次ソース注意点を反映（Lesson 0014 からも参照リンクを接続）。
+  - `reference/workflow-lifecycle-lineage-guide.html`（独立した常時参照リファレンス・`REFERENCE 04`）：直交する 2 本の Lineage 全体図、3 つの責務境界線、ワークフロー軸・橋渡し・ライフサイクル軸の全要素別「責務の範囲／責務外」早見表、および `Create_*WorkflowStep` 関数群一覧を収載（`lifecycle-create-functions-guide.html` は `Create_*` 関数群の実装構造に特化させたまま分離維持）。
+  - `reference/glossary.html`（用語集）：`直交する 2 本の前後関係（Lineage）とイベント命令の橋渡し` エントリを追加し、既存 `WorkflowStep` 遷移エントリにも `rejected = True` の制約干渉を補足。
 - **今後のセッションへの影響**:
   - 学習者はワークフロー上の `Correct` / `Cancel` / `rejected` と取引ライフサイクル上の `TermsChange` / `QuantityChange` / `ClosedState`、ならびに `previousWorkflowStep` と `Instruction -> before` の参照先の違いを正確に区別できているため、以降のレッスンではこの前提を土台に具体的なイベント設計・マッピングへ進める。
