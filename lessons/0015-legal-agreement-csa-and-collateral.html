@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lesson 0015: ISDA Master Agreement / CSA（LegalAgreement）と適格担保（EligibleCollateralCriteria）・担保プロセス（Collateral）</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="./index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="./index.html">カリキュラム一覧</a>
+        <a href="./0014-synthetic-multi-forward-lifecycle.html">&larr; 前のレッスン (Lesson 0014)</a>
+        <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Phase 5 · Lesson 0015 · LegalAgreement, EligibleCollateralCriteria &amp; Collateral Process</div>
+      <h1>ISDA Master Agreement / CSA（<code>LegalAgreement</code>）と適格担保（<code>EligibleCollateralCriteria</code>）・担保プロセス（<code>Collateral</code>）</h1>
+      <p class="lesson-subtitle">
+        最終フェーズとなる Phase 5 では、これまで学んできた為替デリバティブ取引群（FX Forward / Swap / NDF / FX Option / シンセティック・マルチフォワード）を法的に統括し、信用リスクを保全する <strong>法的契約層（<code>LegalAgreement</code>：ISDA Master Agreement / VM CSA / IM CSD）</strong>、<strong>適格担保ルール層（<code>EligibleCollateralSpecification</code> / <code>EligibleCollateralCriteria</code>）</strong>、および <strong>担保ポートフォリオ・マージンコール層（<code>Collateral</code> / <code>CollateralPortfolio</code> / <code>MarginCallIssuance</code> / <code>MarginCallResponse</code>）</strong> の構造と制約（<code>condition</code>）を、一次ソース（<code>legaldocumentation-common-type.rosetta</code>、<code>legaldocumentation-master-*.rosetta</code>、<code>legaldocumentation-csa-*.rosetta</code>、<code>product-collateral-*.rosetta</code>、<code>event-common-*.rosetta</code>、<code>margin-schedule-func.rosetta</code>）に基づいて整理します。
+      </p>
+    </header>
+
+    <div class="callout callout-mission">
+      <div class="callout-title">🎯 このレッスンの到達ゴール（Missionへの接続）</div>
+      <p style="margin-bottom: 0;">
+        ① <code>LegalAgreement</code> の二層構造（識別部 <code>LegalAgreementBase</code> と条項本体 <code>AgreementTerms</code>）と、ISDA Master Agreement および VM / IM / Legacy CSA の型構造・<code>condition</code> を読み解き、② <code>EligibleCollateralCriteria</code> の <code>AllCriteria</code> / <code>AnyCriteria</code> / <code>NegativeCriteria</code> 論理木と <code>CollateralTreatment</code>（ヘアカット・集中限度・包含／除外）および <code>CheckEligibilityByDetails</code> の判定ロジックを設計でき、③ FX 取引（<code>Trade -&gt; contractDetails</code> / <code>Trade -&gt; collateral</code>）からポートフォリオ集約（<code>Exposure</code>）・マージンコール発行／応答・担保残高（<code>CollateralPortfolio</code>）までのデータ接続をレビューできるようになります。
+      </p>
+    </div>
+
+    <!-- Section 1: Overview & Interactive Explorer -->
+    <section>
+      <h2>1. 法的契約と担保管理の全体像（3 つの責務レイヤー）</h2>
+      <p>
+        店頭為替デリバティブ（OTC FX）の実務では、個別の取引約定（Confirmation）とは別に、当事者間の法的関係と信用リスク管理を規定する枠組みを締結します。具体的には、デフォルト時の一括清算ネッティング等を定める <strong>ISDA Master Agreement（基本契約）</strong>、時価変動（Variation Margin: VM）や当初証拠金（Initial Margin: IM）の担保授受ルールを定める <strong>Credit Support Annex（CSA） / Credit Support Deed（CSD）</strong>、および担保として受け入れ可能な資産と割引率（Haircut）を一覧化した <strong>適格担保スケジュール（Eligible Collateral Schedule: ECS）</strong> です。
+      </p>
+      <p>
+        CDM ではこれらを 1 つの巨大な型に押し込まず、次の <strong>3 つの責務レイヤー</strong> に分離し、<code>[metadata reference]</code> で相互接続します。
+      </p>
+      <ul>
+        <li><strong>① 包括契約・ルール層（Relationship Level）</strong>：<code>LegalAgreement</code>（ISDA Master / VM CSA / IM CSD）と <code>EligibleCollateralSpecification</code>（独立ルート型としての適格担保スケジュール）。</li>
+        <li><strong>② 個別 FX 取引層（Transaction Level）</strong>：<code>Trade -&gt; contractDetails -&gt; documentation</code>（締結済み法的契約の紐づけ）と、<code>Trade -&gt; collateral</code>（取引単位の独立担保額 <code>IndependentAmount</code> または担保ポートフォリオ参照）。</li>
+        <li><strong>③ ポートフォリオ・マージン運用層（Portfolio &amp; Process Level）</strong>：複数 FX 取引を束ねた <code>Exposure</code>（<code>PortfolioState</code>）、日次の要求・応答電文 <code>MarginCallIssuance</code> / <code>MarginCallResponse</code>、および実残高を保持する <code>CollateralPortfolio</code>（<code>CollateralPosition</code> / <code>CollateralBalance</code>）。</li>
+      </ul>
+
+      <div class="callout">
+        <div class="callout-title">共通ケース：銀行（<code>Party1</code>）&times; 金融機関（<code>Party2</code>）の FX ポートフォリオ担保体制</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>基本契約（Master Agreement）</strong>：<code>ISDA 2002 Master Agreement</code>（準拠法：英国法 <code>GBEN</code>、締結日 <code>2024-04-01</code>、終了通貨 <code>USD</code>）。</li>
+          <li><strong>変動証拠金（VM CSA）</strong>：<code>ISDA 2016 Variation Margin CSA</code>（英国法・所有権移転方式 Title Transfer、基準通貨 <code>USD</code>、適格現金通貨 <code>USD</code>・<code>JPY</code>、最低移転額 MTA <code>500,000 USD</code>、端数処理 <code>10,000 USD</code>、Threshold なし）。</li>
+          <li><strong>当初証拠金（IM CSD）</strong>：<code>ISDA 2018 Initial Margin CSD</code>（英国法・担保権設定方式 Security Interest、規制区分 <code>JapanMarginRules</code>、ISDA SIMM 計算、Threshold <code>50,000,000 USD</code>、カストディ分別口座管理、現物決済 FX フォワード・スワップは規制上の IM 計算対象外）。</li>
+          <li><strong>対象 FX ポートフォリオ</strong>：NDF（USD/KRW）・FX Vanilla Option（USD/JPY）・シンセティック・マルチフォワード等の複数 <code>TradeState</code> を束ねたポートフォリオに対し、米国債（残存 1〜10 年・ヘアカット 2%）と USD/JPY 現金（JPY は通貨不一致により 8% FX ヘアカット）を担保として運用する。</li>
+        </ul>
+      </div>
+
+      <h3>1-1. トップダウン型階層＆一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の 5 つの階層をクリックすると、右側に該当する <code>.rosetta</code> 一次ソース定義と FX 実務での接続ポイントが表示されます。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="l1-legal">
+            <span class="node-level">Layer 1 · Relationship Agreement</span>
+            <span class="node-name">LegalAgreement / LegalAgreementBase</span>
+            <span class="node-ja">ISDA Master / CSA の識別と親子リンク</span>
+          </button>
+          <div class="tree-arrow">&darr; agreementTerms -&gt; agreement (one-of)</div>
+
+          <button class="tree-node-btn" data-node="l2-elections">
+            <span class="node-level">Layer 2 · Agreement Elections</span>
+            <span class="node-name">Agreement / CSA Elections / ISDA Master</span>
+            <span class="node-ja">基本契約条項と VM / IM / Legacy CSA 選択値</span>
+          </button>
+          <div class="tree-arrow">&darr; eligibleCollateral / EligibleCollateralSpecification</div>
+
+          <button class="tree-node-btn" data-node="l3-ecs">
+            <span class="node-level">Layer 3 · Eligibility Rules</span>
+            <span class="node-name">EligibleCollateralCriteria / Treatment</span>
+            <span class="node-ja">AND/OR/NOT 論理木・ヘアカット・集中限度</span>
+          </button>
+          <div class="tree-arrow">&darr; Trade への接続（ContractFormation / Execution）</div>
+
+          <button class="tree-node-btn" data-node="l4-trade-link">
+            <span class="node-level">Layer 4 · Trade Linkage</span>
+            <span class="node-name">Trade -&gt; contractDetails / collateral</span>
+            <span class="node-ja">FX 取引と法的契約・担保ポートフォリオの接続</span>
+          </button>
+          <div class="tree-arrow">&darr; 日次の時価集約・コール・残高管理</div>
+
+          <button class="tree-node-btn" data-node="l5-margin">
+            <span class="node-level">Layer 5 · Margin Call &amp; Portfolio</span>
+            <span class="node-name">Exposure / MarginCall* / CollateralPortfolio</span>
+            <span class="node-ja">ポートフォリオ評価・コール発行応答・担保残高</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">FX 実務マッピングの要点</button>
+          </div>
+
+          <!-- Node 1 -->
+          <div class="node-detail-card" data-node-content="l1-legal" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>legaldocumentation-common-type.rosetta (L66-L115)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">LegalAgreement</span> <span class="kw">extends</span> <span class="ty">LegalAgreementBase</span>:
+    <span class="mt">[metadata key]</span>
+    <span class="mt">[rootType]</span>
+    agreementTerms <span class="ty">AgreementTerms</span> (0..1)
+    relatedAgreements <span class="ty">LegalAgreement</span> (0..*)
+    umbrellaAgreement <span class="ty">UmbrellaAgreement</span> (0..1)
+
+    <span class="kw">condition</span> ConsistentlyExecutedAgreements:
+        <span class="kw">if</span> relatedAgreements <span class="kw">exists and</span> agreementDate <span class="kw">exists</span>
+        <span class="kw">then</span> relatedAgreements -&gt; agreementDate <span class="kw">exists</span>
+
+    <span class="kw">condition</span> AgreementType:
+        <span class="kw">required choice</span> agreementTerms, umbrellaAgreement
+
+<span class="kw">type</span> <span class="ty">LegalAgreementBase</span>:
+    agreementDate <span class="ty">date</span> (0..1)
+    effectiveDate <span class="ty">date</span> (0..1)
+    identifier <span class="ty">Identifier</span> (0..*)
+    legalAgreementIdentification <span class="ty">LegalAgreementIdentification</span> (1..1)
+    contractualParty <span class="ty">Party</span> (2..2)
+        <span class="mt">[metadata reference]</span>
+    otherParty <span class="ty">PartyRole</span> (0..*)
+    attachment <span class="ty">Resource</span> (0..*)
+
+<span class="kw">type</span> <span class="ty">LegalAgreementIdentification</span>:
+    governingLaw <span class="ty">GoverningLawEnum</span> (0..1)
+    agreementName <span class="ty">AgreementName</span> (1..1)
+    publisher <span class="ty">LegalAgreementPublisherEnum</span> (0..1)
+    vintage <span class="ty">int</span> (0..1)
+
+    <span class="kw">condition</span> CSAMarginType:
+        <span class="kw">if</span> agreementName -&gt; creditSupportAgreementMarginType <span class="kw">exists</span>
+        <span class="kw">then</span> agreementName -&gt; creditSupportAgreementType <span class="kw">exists and</span> vintage &gt;= 2016</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>LegalAgreement</code> は <code>[rootType]</code>・<code>[metadata key]</code> を持つ独立オブジェクトです。ISDA Master Agreement と VM CSA / IM CSD はそれぞれ別個の <code>LegalAgreement</code> として作成し、CSA 側から <code>relatedAgreements</code> で親の ISDA Master Agreement を指します。
+              </p>
+              <ul>
+                <li><strong>締結前後の表現</strong>：<code>agreementDate</code> は <code>0..1</code> のため交渉中のドラフトも表現できますが、締結済み CSA（<code>agreementDate exists</code>）が参照する <code>relatedAgreements</code> も締結済みでなければなりません（<code>condition ConsistentlyExecutedAgreements</code>）。</li>
+                <li><strong>2016 年以降の VM/IM 分離</strong>：<code>creditSupportAgreementMarginType</code>（<code>VariationMargin</code> / <code>InitialMargin</code>）を設定する場合は、<code>vintage &gt;= 2016</code> が必須です（<code>condition CSAMarginType</code>）。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 2 -->
+          <div class="node-detail-card" data-node-content="l2-elections" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>legaldocumentation-common-type.rosetta (L60-L64, L221-L229), legaldocumentation-csa-type.rosetta (L38-L41)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">AgreementTerms</span>:
+    agreement <span class="ty">Agreement</span> (1..1)
+    clauseLibrary <span class="ty">boolean</span> (0..1)
+    counterparty <span class="ty">Counterparty</span> (2..2)
+
+<span class="kw">type</span> <span class="ty">Agreement</span>:
+    creditSupportAgreementElections <span class="ty">CreditSupportAgreementElections</span> (0..1)
+    collateralTransferAgreementElections <span class="ty">CollateralTransferAgreementElections</span> (0..1)
+    securityAgreementElections <span class="ty">SecurityAgreementElections</span> (0..1)
+    masterAgreementSchedule <span class="ty">MasterAgreementSchedule</span> (0..1)
+    transactionAdditionalTerms <span class="ty">TransactionAdditionalTerms</span> (0..1)
+    masterAgreementElections <span class="ty">MasterAgreementElections</span> (0..1)
+    <span class="kw">condition</span>: <span class="kw">one-of</span>
+
+<span class="kw">choice</span> <span class="ty">CreditSupportAgreementElections</span>:
+    <span class="ty">CreditSupportAgreementInitialMarginElections</span>
+    <span class="ty">CreditSupportAgreementVariationMarginElections</span>
+    <span class="ty">CreditSupportAgreementLegacyElections</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>AgreementTerms</code> は <code>Trade</code> と同じく <code>counterparty (2..2)</code> で <code>Party1</code> / <code>Party2</code> を割り当て、条項内の各選挙（Threshold、MTA、通知時刻、片務条項等）を抽象ロールで記述します。
+              </p>
+              <ul>
+                <li><strong>排他的な 6 分岐</strong>：<code>Agreement</code> は <code>condition: one-of</code> により 6 種の契約条項型のうちちょうど 1 つだけを持ちます。</li>
+                <li><strong>CSA の 3 系統</strong>：<code>CreditSupportAgreementElections</code> は <code>choice</code> 型で、IM CSA/CSD・VM CSA・Legacy（1994/1995）CSA を明確に区別します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 3 -->
+          <div class="node-detail-card" data-node-content="l3-ecs" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>product-collateral-type.rosetta (L95-L152, L215-L245)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">EligibleCollateralSpecification</span>:
+    <span class="mt">[rootType]</span>
+    <span class="mt">[metadata key]</span>
+    identifier <span class="ty">Identifier</span> (0..*)
+    party <span class="ty">Party</span> (0..2)
+    counterparty <span class="ty">Counterparty</span> (0..2)
+    criteria <span class="ty">EligibleCollateralCriteria</span> (1..*)
+    partyRole <span class="ty">PartyRole</span> (0..*)
+
+<span class="kw">type</span> <span class="ty">EligibleCollateralCriteria</span> <span class="kw">extends</span> <span class="ty">CollateralCriteriaBase</span>:
+    <span class="kw">override</span> collateralCriteria <span class="ty">CollateralCriteria</span> (1..1)
+    treatment <span class="ty">CollateralTreatment</span> (1..1)
+
+<span class="kw">type</span> <span class="ty">CollateralTreatment</span>:
+    valuationTreatment <span class="ty">CollateralValuationTreatment</span> (0..1)
+    concentrationLimit <span class="ty">ConcentrationLimit</span> (0..*)
+    isIncluded <span class="ty">boolean</span> (1..1)
+
+<span class="kw">choice</span> <span class="ty">CollateralCriteria</span>:
+    <span class="ty">AllCriteria</span> | <span class="ty">AnyCriteria</span> | <span class="ty">NegativeCriteria</span>
+    | <span class="ty">CollateralIssuerType</span> | <span class="ty">AssetType</span> | <span class="ty">IssuerCountryOfOrigin</span>
+    | <span class="ty">CurrencyCodeEnum</span> | <span class="ty">AssetMaturity</span> | <span class="ty">AssetIdentifier</span> ...</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                適格担保の 1 行（例：「残存 1〜10 年の米国債・ヘアカット 2%」）を 1 つの <code>EligibleCollateralCriteria</code> として表し、条件式本体を <code>CollateralCriteria</code> の再帰的な AND / OR / NOT 木で表現します。
+              </p>
+              <ul>
+                <li><strong>独立管理と CSA 内埋込の両立</strong>：共通スケジュールを独立管理するときは <code>EligibleCollateralSpecification</code> を使い、CSA 内の当事者別差入義務へ埋め込むときは <code>PostingObligationsElection -&gt; eligibleCollateral</code> に格納します。</li>
+                <li><strong>評価処理と限度管理</strong>：<code>treatment</code> 内でヘアカット（<code>valuationTreatment</code>）、集中限度（<code>concentrationLimit</code>）、包含／除外フラグ（<code>isIncluded</code>）を一括定義します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 4 -->
+          <div class="node-detail-card" data-node-content="l4-trade-link" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L306-L308, L503-L511), product-collateral-type.rosetta (L17-L33)</span>
+              </div>
+              <pre><code><span class="cm">// Trade (event-common-type.rosetta:L306-L308)</span>
+executionDetails <span class="ty">ExecutionDetails</span> (0..1)
+contractDetails <span class="ty">ContractDetails</span> (0..1)
+collateral <span class="ty">Collateral</span> (0..1)
+
+<span class="kw">type</span> <span class="ty">ContractDetails</span>:
+    <span class="mt">[metadata key]</span>
+    documentation <span class="ty">LegalAgreement</span> (0..*)
+    governingLaw <span class="ty">GoverningLawEnum</span> (0..1)
+    <span class="kw">condition</span> ExecutedAgreement:
+        <span class="kw">if</span> documentation <span class="kw">exists</span>
+        <span class="kw">then</span> documentation -&gt; agreementDate <span class="kw">exists</span>
+
+<span class="kw">type</span> <span class="ty">Collateral</span>:
+    <span class="mt">[metadata key]</span>
+    independentAmount <span class="ty">IndependentAmount</span> (0..1)
+    portfolioIdentifier <span class="ty">Identifier</span> (0..*)
+    collateralPortfolio <span class="ty">CollateralPortfolio</span> (0..*)
+        <span class="mt">[metadata reference]</span>
+    collateralProvisions <span class="ty">CollateralProvisions</span> (0..1)
+    <span class="kw">condition</span> CollateralExists: independentAmount <span class="kw">exists or</span> collateralPortfolio <span class="kw">exists</span>
+    <span class="kw">condition</span> CollateralProvisions: <span class="kw">if</span> collateralPortfolio <span class="kw">exists then</span> collateralProvisions <span class="kw">exists</span>
+    <span class="kw">condition</span> Collateralchoice: <span class="kw">optional choice</span> independentAmount, portfolioIdentifier, collateralPortfolio</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                個別の FX 取引（<code>Trade</code>）から契約・担保へ伸びる接続線は 2 本あります。
+              </p>
+              <ul>
+                <li><strong><code>contractDetails -&gt; documentation</code></strong>：<code>Create_ContractFormation</code> により、締結済み（<code>agreementDate exists</code>）の ISDA Master Agreement・CSA・確認書定義を紐づけます。</li>
+                <li><strong><code>Trade -&gt; collateral</code></strong>：個別取引固有の独立担保額（<code>independentAmount</code>）か、複数取引をまとめて担保管理する <code>collateralPortfolio</code>（<code>[metadata reference]</code>）のいずれか一方を接続します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 5 -->
+          <div class="node-detail-card" data-node-content="l5-margin" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L689-L779)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">Exposure</span>:
+    tradePortfolio <span class="ty">PortfolioState</span> (1..1) <span class="mt">[metadata reference]</span>
+    aggregateValue <span class="ty">Money</span> (1..1)
+    valuationDateTime <span class="ty">zonedDateTime</span> (1..1)
+
+<span class="kw">type</span> <span class="ty">MarginCallIssuance</span> <span class="kw">extends</span> <span class="ty">MarginCallBase</span>:
+    callAmountInBaseCurrency <span class="ty">Money</span> (1..1)
+    recallNonCashCollateralDescription <span class="ty">EligibleCollateralCriteria</span> (0..*)
+
+<span class="kw">type</span> <span class="ty">MarginCallResponse</span> <span class="kw">extends</span> <span class="ty">MarginCallBase</span>:
+    marginCallResponseAction <span class="ty">MarginCallResponseAction</span> (1..*)
+    marginResponseType <span class="ty">MarginCallResponseTypeEnum</span> (1..1)
+    agreedAmountBaseCurrency <span class="ty">Money</span> (1..1)
+
+<span class="kw">type</span> <span class="ty">CollateralPortfolio</span>:
+    <span class="mt">[metadata key]</span>
+    <span class="mt">[rootType]</span>
+    portfolioIdentifier <span class="ty">Identifier</span> (0..1)
+    collateralPosition <span class="ty">CollateralPosition</span> (0..*)
+    collateralBalance <span class="ty">CollateralBalance</span> (0..*)
+    legalAgreement <span class="ty">LegalAgreement</span> (0..1) <span class="mt">[metadata reference]</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                日次の担保プロセスは、① FX 取引群を束ねた <code>Exposure</code>（時価 / IM 集約）、② 基準通貨建ての差入／返還請求 <code>MarginCallIssuance</code>、③ 合意／一部合意／紛争と差入資産明細を返す <code>MarginCallResponse</code>、④ 確定済み・決済途上の資産と合算残高を管理する <code>CollateralPortfolio</code> の 4 要素で循環します。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: LegalAgreement, ISDA Master Agreement & CSA -->
+    <section>
+      <h2>2. ISDA Master Agreement と CSA の構造（<code>LegalAgreement</code> の二層設計）</h2>
+      <p>
+        <code>LegalAgreement</code>（<code>legaldocumentation-common-type.rosetta:L66-L90</code>）は、<strong>「どの標準契約書の何年版か」を識別する基底層（<code>LegalAgreementBase</code>）</strong>と、<strong>「当事者間で選択した条項内容（Elections）」を格納する内容層（<code>AgreementTerms</code> または <code>UmbrellaAgreement</code>）</strong>の二層に分かれています。
+      </p>
+
+      <h3>2-1. 契約識別（<code>LegalAgreementIdentification</code> と <code>AgreementName</code>）</h3>
+      <p>
+        ISDA 契約書は、出版元・契約書種別・VM/IM 区分・準拠法・公表年（Vintage）の組み合わせで一意に特定されます。CDM では単一の巨大な文字列コードではなく、<code>LegalAgreementIdentification</code>（<code>legaldocumentation-common-type.rosetta:L102-L115</code>）と <code>AgreementName</code>（<code>L117-L157</code>）の合成属性として正規化します。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>実務上の契約書</th>
+            <th><code>legalAgreementIdentification</code> の主要属性</th>
+            <th>適用される主要 <code>condition</code></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>ISDA 2002 Master Agreement</strong><br />（英国法）</td>
+            <td>
+              <code>publisher: ISDA</code> / <code>governingLaw: GBEN</code> / <code>vintage: 2002</code><br />
+              <code>agreementName -&gt; agreementType: MasterAgreement</code><br />
+              <code>masterAgreementType: ISDAMaster</code>
+            </td>
+            <td>
+              <code>AgreementName -&gt; condition AgreementType</code>（<code>legaldocumentation-common-type.rosetta:L135-L145</code>）により、<code>MasterAgreement</code> 以外の詳細属性は空にする。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>IFEMA / IFEOMA</strong><br />（FX 専用基本契約）</td>
+            <td>
+              <code>publisher: TheFXCommittee</code> 等<br />
+              <code>agreementType: MasterAgreement</code><br />
+              <code>masterAgreementType: IFEMA</code> または <code>IFEOMA</code>（<code>legaldocumentation-master-enum.rosetta:L29-L30</code>）
+            </td>
+            <td>
+              FX 取引固有の基本契約も <code>MasterAgreementTypeEnum</code> に定義済（ほかに通貨オプション向けの <code>ICOM</code> も存在、<code>L25</code>）。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>ISDA 2016 VM CSA</strong><br />（英国法・変動証拠金）</td>
+            <td>
+              <code>publisher: ISDA</code> / <code>governingLaw: GBEN</code> / <code>vintage: 2016</code><br />
+              <code>agreementType: CreditSupportAgreement</code><br />
+              <code>creditSupportAgreementType: CreditSupportAnnex</code><br />
+              <code>creditSupportAgreementMarginType: VariationMargin</code>
+            </td>
+            <td>
+              <code>AgreementName -&gt; condition CreditSupportAgreement</code>（<code>L147-L149</code>）：<code>creditSupportAgreementType</code> 必須。<br />
+              <code>LegalAgreementIdentification -&gt; condition CSAMarginType</code>（<code>L113-L115</code>）：<code>creditSupportAgreementMarginType</code> 設定時は <strong><code>vintage &gt;= 2016</code> が必須</strong>。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>ISDA 2018 IM CSD</strong><br />（英国法・当初証拠金）</td>
+            <td>
+              <code>publisher: ISDA</code> / <code>governingLaw: GBEN</code> / <code>vintage: 2018</code><br />
+              <code>agreementType: CreditSupportAgreement</code><br />
+              <code>creditSupportAgreementType: CreditSupportDeed</code><br />
+              <code>creditSupportAgreementMarginType: InitialMargin</code>
+            </td>
+            <td>
+              英国法 IM では担保権設定のため Deed 形式（<code>CreditSupportDeed</code>）を使用。<code>relatedAgreements</code> で親の ISDA Master Agreement を参照する。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>FX 確認書の適用定義</strong><br />（1998 ISDA FX 定義集）</td>
+            <td>
+              <code>agreementType: Confirmation</code><br />
+              <code>contractualDefinitionsType: [ISDA1998FxAndCurrencyOption]</code>（<code>legaldocumentation-common-enum.rosetta:L12</code>）
+            </td>
+            <td>
+              個別 FX 取引の <code>Trade -&gt; contractDetails -&gt; documentation</code> に、基本契約や CSA と並べて格納できる。
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>2-2. ISDA Master Agreement の 2 つの条項表現（<code>masterAgreementElections</code> vs <code>masterAgreementSchedule</code>）</h3>
+      <p>
+        <code>AgreementTerms -&gt; agreement</code>（<code>legaldocumentation-common-type.rosetta:L221-L229</code>）は <code>condition: one-of</code> を持ち、6 つの条項型からちょうど 1 つを選択します。ISDA Master Agreement の Schedule（当事者合意条項）には、用途に応じて次の 2 つの表現方法が用意されています。
+      </p>
+      <ul>
+        <li>
+          <strong>① 専用型モデル（<code>masterAgreementElections -&gt; isdaMaster</code>）</strong>：<code>legaldocumentation-master-isda-type.rosetta:L15-L27</code> の <code>isda.MasterAgreement</code> 型を使用します。自動期限前終了（<code>automaticEarlyTermination</code>、<code>condition FallbackAET</code>・<code>Indemnity</code> で矛盾を禁止）、終了通貨（<code>terminationCurrency</code>）、通知先（<code>addressForNotices</code>）、信用補完契約・提供者（<code>creditSupportDocument</code> / <code>creditSupportProvider</code>）、特定関係法人（<code>specifiedEntities (4..4)</code>：4 事由分を必須指定）、合併時信用事由（<code>creditEventUponMerger</code>）、準拠法（<code>governingLaw</code>）、追加終了事由（<code>additionalTerminationEvent</code>）、計算代理人（<code>calculationAgent</code>）を強い型で正規化できます。
+        </li>
+        <li>
+          <strong>② 汎用条項ライブラリモデル（<code>masterAgreementSchedule</code>）</strong>：<code>legaldocumentation-master-type.rosetta:L9-L42</code> の <code>MasterAgreementSchedule -&gt; clause (1..*) -&gt; variant (1..*) -&gt; variableSet (0..*)</code> を使用します。ISDA Clause Library の条項 ID（<code>MasterAgreementClauseIdentifierEnum</code>）と選択肢 ID（<code>MasterAgreementVariantIdentifierEnum</code>）および変数テーブル（<code>variableSet</code>：<code>condition VariableSetNesting</code> により最大 2 階層ネスト＝行・列の表まで許容）で、ISDA・GMRA・GMSLA にまたがる汎用表現を行います。
+        </li>
+      </ul>
+
+      <div class="callout callout-warn">
+        <div class="callout-title">⚠️ 一次ソース制約チェック：<code>LegalAgreement</code> における 2 つの設計上の注意点</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>① <code>condition AgreementVerification</code> の対象範囲</strong>：<code>LegalAgreement -&gt; condition AgreementVerification</code>（<code>legaldocumentation-common-type.rosetta:L78-L87</code>）は、<code>securityAgreementElections</code>、<code>creditSupportAgreementElections</code>、<code>collateralTransferAgreementElections</code>、<code>masterAgreementSchedule</code> と <code>legalAgreementIdentification -&gt; agreementName</code> の一致を検証します。一方、後から追加された <code>masterAgreementElections</code>（<code>L227</code>）は同条件の分岐に含まれていないため、<code>isdaMaster</code> 使用時は <code>agreementType = MasterAgreement</code> を実装側でも併せて点検する必要があります。
+          </li>
+          <li>
+            <strong>② <code>condition AgreementType</code> と「識別情報のみの参照 <code>LegalAgreement</code>」の緊張関係</strong>：<code>LegalAgreement -&gt; condition AgreementType</code>（<code>legaldocumentation-common-type.rosetta:L89-L90</code>）は <code>required choice agreementTerms, umbrellaAgreement</code>（どちらか一方を必須）としています。しかし、検証済みテストデータ <code>contract-formation-ir-swap-with-legal-agreement-func-output.json:L655-L689</code> や FpML 変換関数 <code>MapLegalAgreement</code>（<code>ingest-fpml-confirmation-legal-func.rosetta:L289-L310</code>）では、取引の <code>contractDetails -&gt; documentation</code> に <code>LegalAgreementBase</code> 属性（契約日・識別情報・当事者）のみを格納し <code>agreementTerms</code> を省略しています。完全なバリデーション適合を求める設計では、契約マスタ側に <code>agreementTerms</code> を持つ完全な <code>LegalAgreement</code> を定義するか、自社の検証ルール方針を明確にしておく必要があります。
+          </li>
+        </ul>
+      </div>
+
+      <h3>2-3. VM CSA / IM CSA・CSD / Legacy CSA の構造比較と FX 実務の要点</h3>
+      <p>
+        <code>CreditSupportAgreementElections</code>（<code>legaldocumentation-csa-type.rosetta:L38-L41</code>）は、規制上の VM（変動証拠金）・IM（当初証拠金）分離を反映して 3 つの型に分岐します。3 者すべてが共通基底 <code>CreditSupportAgreementElectionsBase</code>（<code>L89-L100</code>：<code>baseAndEligibleCurrency</code>、<code>conditionsPrecedent</code>、<code>substitution</code>、<code>disputeResolution</code>、<code>holdingAndUsingPostedCollateral</code>、<code>distributionAndInterestPayment</code>、<code>finalReturns</code> 等）を継承しつつ、固有の条項群（<code>creditSupportObligations</code> と <code>calculationAndTiming</code>）を持ちます。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>比較項目</th>
+            <th>VM CSA<br />(<code>...VariationMarginElections</code><br /><code>csa-type:L69-L79</code>)</th>
+            <th>IM CSA / CSD<br />(<code>...InitialMarginElections</code><br /><code>csa-type:L43-L67</code>)</th>
+            <th>Legacy CSA (1994/95)<br />(<code>...LegacyElections</code><br /><code>csa-type:L81-L87</code>)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>基準通貨・適格通貨</strong></td>
+            <td colspan="3">
+              共通基底 <code>baseAndEligibleCurrency</code>（<code>legaldocumentation-csa-type.rosetta:L970-L978</code>）：<code>baseCurrency</code>（例：<code>USD</code>）、<code>eligibleCurrency</code>（例：<code>USD</code>, <code>JPY</code>）、<code>baseCurrencyTerminationCurrency</code>、<code>eligibleCurrencyInclBaseCurrency</code>。
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Threshold（無担保枠）</strong></td>
+            <td><strong>属性なし</strong>（BCBS/IOSCO 規制上、VM は原則ゼロ閾値で全額授受のため）</td>
+            <td><strong>必須</strong>（<code>creditSupportObligations -&gt; threshold</code>、<code>L1035</code>：規制上限 5,000 万ユーロ/ドル相当等）</td>
+            <td><strong>必須</strong>（<code>L1003</code>：固定額・格付連動・<code>infinity</code> の <code>required choice</code>、<code>L1125-L1126</code>）</td>
+          </tr>
+          <tr>
+            <td><strong>MTA（最低移転額）＆端数処理</strong></td>
+            <td>必須（<code>minimumTransferAmount</code> <code>L990</code>、<code>rounding</code> <code>L1069</code>）</td>
+            <td>必須（<code>minimumTransferAmount</code> <code>L990</code>、<code>rounding</code> <code>L1034</code>、<code>minimumTransferAmountAmendment</code> <code>L57</code>）</td>
+            <td>必須（<code>minimumTransferAmount</code> <code>L990</code>、<code>rounding</code> <code>L1009</code>）</td>
+          </tr>
+          <tr>
+            <td><strong>適格担保の格納場所</strong></td>
+            <td><code>creditSupportObligations -&gt; eligibleCreditSupport -&gt; partyElection</code>（<code>EligibleCollateralElection</code> <code>L1070-L1086</code>）</td>
+            <td><code>postingObligations -&gt; partyElection</code>（<code>PostingObligationsElection</code> <code>L50, L730-L755</code>）</td>
+            <td><code>creditSupportObligations -&gt; eligibleCreditSupport -&gt; partyElection</code>（<code>L1019</code>）</td>
+          </tr>
+          <tr>
+            <td><strong>FX ヘアカット基準通貨</strong></td>
+            <td><code>fxHaircutCurrency</code>（<code>L70</code>）＋ <code>majorCurrency</code> / <code>fxHaircut</code>（<code>L1064-L1068</code>）</td>
+            <td><code>fxHaircutCurrency</code>（<code>L49</code>）：<code>isTerminationCurrency</code> と <code>fxDesignatedCurrency</code> の排他（<code>L578-L584</code>）</td>
+            <td>個別 <code>fxHaircutCurrency</code> なし</td>
+          </tr>
+          <tr>
+            <td><strong>対象取引と FX 除外範囲</strong></td>
+            <td><code>coveredTransactions</code>（必須 <code>1..1</code>、<code>L72</code>）</td>
+            <td><code>coveredTransactions</code>（<code>0..1</code>、<code>L52</code>）＋ <code>regime</code>（<code>JapanMarginRules</code> 等）・<code>generalSimmElections</code>・<code>identifiedCrossCurrencySwap</code></td>
+            <td>契約上の <code>exposure</code> 範囲で管理</td>
+          </tr>
+          <tr>
+            <td><strong>カストディ・再担保</strong></td>
+            <td><code>holdingAndUsingPostedCollateral -&gt; useOfPostedCollateral</code>（再担保可否 <code>L606</code>）</td>
+            <td><code>custodyArrangements</code>（分別カストディ口座 <code>segregatedCashAccount</code> / <code>segregatedSecurityAccount</code> <code>L407-L408</code>）＋ <code>marginApproach</code>（<code>Distinct</code> / <code>Allocated</code> / <code>GreaterOf</code>）</td>
+            <td><code>holdingAndUsingPostedCollateral</code> ＋ <code>independentAmount</code>（<code>LegacyIndependentAmount</code> <code>L1010</code>）</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>
+        <strong>FX 実務で重要な 3 つの CSA 条項ポイント</strong>：
+      </p>
+      <ol>
+        <li>
+          <strong>現物決済 FX フォワード／スワップの対象範囲制御（<code>CoveredTransactions</code>）</strong>：各国の非清算店頭デリバティブ証拠金規制（BCBS/IOSCO UMR）では、現物決済の FX フォワード・FX スワップは IM 規制の対象外とされるのが一般的です。CDM では <code>CoveredTransactions</code>（<code>legaldocumentation-csa-type.rosetta:L980-L985</code>）の <code>coveredTransactions ProductTaxonomy (0..*)</code> と <code>exposure -&gt; partyElection -&gt; excludedProducts</code> に <code>ExposureScopeProductEnum</code>（<code>legaldocumentation-csa-enum.rosetta:L365-L368</code>：<code>FXTransactions</code> / <code>FXSettlementDate</code> / <code>CurrencyOptionTransactions</code>）が用意されており、FX 商品のエクスポージャー除外・適用範囲を明示できます。
+        </li>
+        <li>
+          <strong>FX ヘアカット基準通貨の排他制約（<code>FxHaircutCurrency</code>）</strong>：VM CSA・IM CSA ともに、担保通貨が基準となる通貨と異なる場合に 8% の追加為替ヘアカット（FX Haircut）を課す規定があります。<code>FxHaircutCurrency</code>（<code>legaldocumentation-csa-type.rosetta:L572-L584</code>）では、<code>isTerminationCurrency = True</code>（基本契約の終了通貨を基準）なら <code>fxDesignatedCurrency is absent</code>、<code>False</code> なら <code>fxDesignatedCurrency exists</code> とする 2 つの <code>condition</code> で不整合を防止しています。
+        </li>
+        <li>
+          <strong>複数ファンドの包括契約（<code>UmbrellaAgreement</code>）と CSA 改定（<code>AgreementEvent</code>）</strong>：資産運用会社が複数ファンドやサブアカウントを 1 本の契約書で締結する場合は、<code>agreementTerms</code> ではなく <code>umbrellaAgreement</code>（<code>legaldocumentation-common-type.rosetta:L159-L190</code>）を用い、<code>UmbrellaAgreementParty</code> で <code>Principal</code> / <code>InvestmentManager</code> / <code>SubAccount</code> / <code>Sleeve</code>（非法人スリーブには <code>parentParty</code> が必須：<code>condition ParentParty</code>・<code>NonLegalEntityParent</code>）を表現します。また締結後の CSA 条件改定や当事者変更は、取引の <code>BusinessEvent</code> とは独立した <strong><code>AgreementEvent</code></strong>（<code>event-common-type.rosetta:L70-L96</code>）および <strong><code>Create_AgreementEvent</code></strong>（<code>event-common-func.rosetta:L2418-L2542</code>：<code>Create_VMCSATermsChange</code> / <code>Create_IMCSATermsChange</code> / <code>Create_LegacyCSATermsChange</code> / <code>Create_AgreementPartyChange</code>）で履歴管理します。
+        </li>
+      </ol>
+
+      <div class="callout">
+        <div class="callout-title">📌 二次資料（<code>docs/legal-agreements.md</code>）との差分・注意点</div>
+        <ul style="margin-bottom: 0;">
+          <li><code>docs/legal-agreements.md:L272-L278</code> は「すべての <code>LegalAgreement</code> に <code>agreementDate</code> が必須」と説明していますが、一次ソース <code>legaldocumentation-common-type.rosetta:L93</code> では <code>agreementDate date (0..1)</code>（任意）であり、交渉中ドラフトも表現可能です。締結済み必須は <code>ContractDetails -&gt; condition ExecutedAgreement</code>（<code>event-common-type.rosetta:L509-L511</code>）等で条件付き強制されます。</li>
+          <li>同じく <code>docs/legal-agreements.md:L262-L270, L276</code> は旧属性名 <code>agreementIdentification</code> を記載し <code>attachment</code> を省略していますが、現行 <code>legaldocumentation-common-type.rosetta:L96, L100</code> では <code>legalAgreementIdentification</code> および <code>attachment Resource (0..*)</code> です。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 3: EligibleCollateralSpecification & EligibleCollateralCriteria -->
+    <section>
+      <h2>3. 適格担保基準とヘアカット判定（<code>EligibleCollateralCriteria</code>）</h2>
+      <p>
+        実務の CSA 付表（Paragraph 13 / Eligible Credit Support Schedule）には、「USD 現金：評価率 100%（ヘアカット 0%）」「残存 1〜10 年の米国国債（S&amp;P AA- 以上）：ヘアカット 2%、単一発行体集中上限 25%」といった複雑な表が並びます。CDM はこれを <strong>「① どんな資産・発行体か（<code>CollateralCriteria</code>）」</strong> と <strong>「② どう扱うか（<code>CollateralTreatment</code>）」</strong> に分離した <code>EligibleCollateralCriteria</code>（<code>product-collateral-type.rosetta:L105-L152</code>）として機械可読化します。
+      </p>
+
+      <h3>3-1. <code>choice CollateralCriteria</code> による再帰的論理木</h3>
+      <p>
+        <code>CollateralCriteria</code>（<code>product-collateral-type.rosetta:L215-L245</code>）は <code>choice</code> 型であり、3 つの論理演算子（<code>AllCriteria</code> = AND [2 件以上]、<code>AnyCriteria</code> = OR [2 件以上]、<code>NegativeCriteria</code> = NOT [1 件]）と、18 種の原子条件（発行体種別・保証人種別・資産種別・発行体所在国・資産所在国・通貨・特定発行体・発行体/国債/資産の格付・残存/当初満期・個別証券 ID・規制タクソノミ・上場取引所・業種・指数・自社発行許容・自国通貨建限定）を任意にネストして表現します。
+      </p>
+
+      <div class="code-header">
+        <span>例：残存 1〜10 年の米国債（USD 建・Sovereign・自社発行不可・ヘアカット 2%・通貨不一致時 FX ヘアカット 8%）の表現構造</span>
+      </div>
+      <pre><code>EligibleCollateralCriteria {
+  collateralCriteria: AllCriteria {
+    allCriteria: [
+      AssetType { assetType: Security, securityType: Debt },          <span class="cm">// 債券</span>
+      CollateralIssuerType { issuerType: SovereignCentralBank },      <span class="cm">// 国債・中銀債</span>
+      IssuerCountryOfOrigin { issuerCountryOfOrigin: US },            <span class="cm">// 米国発行</span>
+      CurrencyCodeEnum: USD,                                          <span class="cm">// USD 建</span>
+      AssetMaturity {                                                 <span class="cm">// 残存期間 1Y〜10Y</span>
+        maturityType: RemainingMaturity,
+        maturityRange: { lowerBound: 1Y (inclusive), upperBound: 10Y (inclusive) }
+      },
+      CounterpartyOwnIssuePermitted { counterpartyOwnIssuePermitted: False }
+    ]
+  },
+  treatment: CollateralTreatment {
+    isIncluded: True,
+    valuationTreatment: CollateralValuationTreatment {
+      haircutPercentage: 0.02,                                        <span class="cm">// 2% 割引</span>
+      fxHaircutPercentage: 0.08                                       <span class="cm">// 通貨不一致時 8% 割引</span>
+    },
+    concentrationLimit: [
+      ConcentrationLimit {
+        concentrationLimitCriteria: { concentrationLimitType: Issuer },
+        percentageLimit: { upperBound: 0.25 (inclusive) }             <span class="cm">// 単一発行体上限 25%</span>
+      }
+    ]
+  }
+}</code></pre>
+
+      <div class="callout">
+        <div class="callout-title">📌 二次資料（<code>docs/eligible-collateral-representation.md</code>）との差分と配置上の制約</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>型名の差分</strong>：<code>docs/eligible-collateral-representation.md:L246</code> では個別証券指定の選択肢を <code>SpecificAsset</code> と記載していますが、現行一次ソース <code>product-collateral-type.rosetta:L230</code> では <strong><code>AssetIdentifier</code></strong>（ISIN / CUSIP 等を格納する <code>base-staticdata-asset-common-type.rosetta:L44-L47</code>）です。</li>
+          <li><strong>CSA 内埋込時の <code>appliesTo</code> 禁止制約</strong>：独立型 <code>EligibleCollateralSpecification</code> では各 <code>EligibleCollateralCriteria</code> の <code>appliesTo</code>（<code>CounterpartyRoleEnum (0..2)</code>）で適用当事者を指定できますが、CSA の <code>PostingObligationsElection</code>（<code>legaldocumentation-csa-type.rosetta:L736-L755</code>）内に埋め込む場合は上位にすでに <code>party</code> があるため、<strong><code>condition ConsistentParty</code>（<code>L753-L755</code>：<code>eligibleCollateral -&gt; appliesTo count = 0</code>）</strong>により内側の <code>appliesTo</code> を空にする必要があります。また同型では <code>asPermitted = True</code> のとき <code>eligibleCollateral is absent</code>、<code>False</code> のとき <code>eligibleCollateral exists</code> の制約（<code>L747-L751</code>）がかかります。</li>
+        </ul>
+      </div>
+
+      <h3>3-2. <code>CollateralTreatment</code>：ヘアカット・集中限度・包含／除外と評価数式</h3>
+      <p>
+        <code>CollateralTreatment</code>（<code>product-collateral-type.rosetta:L146-L152</code>）は以下の 3 要素で担保の経済的扱いを規定します。
+      </p>
+      <ul>
+        <li>
+          <strong>① 評価割引（<code>CollateralValuationTreatment</code>、<code>product-collateral-type.rosetta:L62-L93</code>）</strong>：
+          <ul>
+            <li><strong><code>haircutPercentage</code> vs <code>marginPercentage</code> の排他必須</strong>：<code>condition HaircutPercentageOrMarginPercentage</code>（<code>L92-L93</code>）により <code>required choice haircutPercentage, marginPercentage</code> が課されます。ISDA CSA で標準的な割引率表現（例：2% ヘアカット = <code>0.02</code>、制約 <code>0 &le; h &lt; 1</code>）か、レポ取引（GMRA）等で用いられる担保掛目表現（例：104% = <code>1.04</code>、制約 <code>m &ge; 1</code>）のどちらか一方を必ず選びます。</li>
+            <li><strong>FX ヘアカットと追加ヘアカット</strong>：担保通貨が基準通貨／終了通貨と異なる場合の <code>fxHaircutPercentage</code>（例：8% = <code>0.08</code>、制約 <code>0 &lt; fx &lt; 1</code>）および <code>additionalHaircutPercentage</code>（<code>0 &lt; add &lt; 1</code>）を併用できます。</li>
+          </ul>
+        </li>
+        <li>
+          <strong>② 集中限度（<code>ConcentrationLimit</code>、<code>product-collateral-type.rosetta:L153-L173</code>）</strong>：<code>condition ConcentrationLimitValueChoice</code>（<code>L159-L160</code>）により金額上限（<code>valueLimit: MoneyRange</code>）か比率上限（<code>percentageLimit: NumberRange</code>）の排他必須となります。さらに <code>EligibleCollateralCriteria</code> 側の 3 条件（<code>L116-L144</code>）により、発行残高比（<code>IssueOutstandingAmount</code>）は債券（<code>Debt</code>）のみ、時価総額比（<code>MarketCapitalisation</code>：さらに <code>percentageLimit</code> 必須 <code>L162-L164</code>）および平均売買代金（<code>averageTradingVolume</code>）は株式（<code>Equity</code>）のみに制限されます。
+        </li>
+        <li>
+          <strong>③ 包含／除外と自動判定関数（<code>isIncluded</code> と <code>CheckEligibilityByDetails</code>）</strong>：<code>isIncluded</code>（<code>1..1</code>）は適格リストへの包含（<code>True</code>）か明示的除外（<code>False</code>）かを表します。判定関数 <code>CheckEligibilityByDetails</code>（<code>product-collateral-func.rosetta:L60-L120</code>）は、まず <code>treatment -&gt; isIncluded = True</code> の基準だけを抽出し（<code>L68</code>）、<code>CheckCriteria</code> で <code>AllCriteria</code> / <code>AnyCriteria</code> / <code>NegativeCriteria</code> を再帰評価して 1 件以上一致すれば <code>isEligible = True</code> と一致基準一覧（<code>matchingEligibleCriteria</code>）を返します。なお、<code>CheckCriteria</code> の <code>switch</code>（<code>L90-L119</code>）は <code>CollateralIssuerType</code>・<code>AssetType</code>・所在国・通貨・発行体名・各種格付・満期の 10 条件を実装しており、<code>AssetIdentifier</code> や <code>CounterpartyOwnIssuePermitted</code> 等の未実装分岐は <code>default False</code> となる点も一次ソース読解上の留意点です。
+        </li>
+      </ul>
+
+      <p>
+        ISDA 2018 IM CSA における差入担保 1 銘柄あたりの割引後評価額（基準通貨換算）は、<code>PostedCreditSupportItemAmount</code>（<code>legaldocumentation-csa-func.rosetta:L8-L36</code>）で次のように定式化されます（<i>V</i> は基準通貨換算時価、<i>h</i> は <code>haircutPercentage</code>、<i>h</i><sub>FX</sub> は <code>fxHaircutPercentage</code>、<i>h</i><sub>add</sub> は <code>additionalHaircutPercentage</code>、<i>D</i> は係争金額 <code>disputedCashOrSecurityValue</code>）。
+      </p>
+
+      <div class="callout" style="text-align: center; background: var(--bg-card);">
+        <math display="block">
+          <mrow>
+            <mtext>AdjustedValue</mtext>
+            <mo>=</mo>
+            <mi>V</mi>
+            <mo>&times;</mo>
+            <mrow>
+              <mo>(</mo>
+              <mn>1.00</mn>
+              <mo>&minus;</mo>
+              <mrow>
+                <mo>(</mo>
+                <mi>h</mi>
+                <mo>+</mo>
+                <msub><mi>h</mi><mtext>FX</mtext></msub>
+                <mo>+</mo>
+                <msub><mi>h</mi><mtext>add</mtext></msub>
+                <mo>)</mo>
+              </mrow>
+              <mo>)</mo>
+            </mrow>
+            <mo>&minus;</mo>
+            <mi>D</mi>
+          </mrow>
+        </math>
+      </div>
+
+      <div class="callout callout-warn">
+        <div class="callout-title">⚠️ 一次ソース実装上のバグ注意点（<code>legaldocumentation-csa-func.rosetta:L24</code>）</div>
+        <p style="margin-bottom: 0;">
+          現行の <code>PostedCreditSupportItemAmount</code>（<code>legaldocumentation-csa-func.rosetta:L22-L27</code>）では、<code>alias additionalHaircutPercentage: postedItem -&gt; fxHaircutPercentage</code> と記述されており、本来参照すべき <code>postedItem -&gt; additionalHaircutPercentage</code> ではなく <code>fxHaircutPercentage</code> が二重加算される不具合が残っています。計算関数をそのままシステムへ組み込む前に、一次ソースの式を点検する重要性を示す好例です。
+        </p>
+      </div>
+
+      <h3>3-3. 現金担保の利息条件（<code>DistributionAndInterestPayment</code>）</h3>
+      <p>
+        VM CSA 等で USD や JPY の現金担保を差し入れた場合、受領側はベンチマーク金利（SOFR / TONA 等）に基づく担保利息を支払います。CDM では <code>DistributionAndInterestPayment -&gt; interestParameters</code>（<code>product-collateral-type.rosetta:L248-L340</code>）で通貨・マージン種別・差入当事者ごとに以下を定義します。
+      </p>
+      <ul>
+        <li><code>CollateralInterestCalculationParameters</code>（<code>L259-L283</code>）：<code>required choice fixedRate, floatingRate</code>（<code>condition InterestRate</code>）、日数計算 <code>dayCountFraction</code> は <code>ACT_360</code> または <code>ACT_365_FIXED</code> のみ許可（<code>condition DCF</code>）、<code>compoundingType = Business</code> のときのみ営業日センター必須（<code>CompoundingBC1 / BC2</code>）。</li>
+        <li><code>CollateralAgreementFloatingRate</code>（<code>L285-L309</code>）：マイナス金利環境（かつての JPY / EUR 金利など）での挙動を <code>negativeInterest</code>（支払方向反転の可否）と <code>compressibleSpread</code>（金利が負のときにスプレッドを圧縮するか）の 2 つの真偽値で厳密に制御します。</li>
+      </ul>
+    </section>
+
+    <!-- Section 4: Trade Linkage, Collateral & Margin Call Process -->
+    <section>
+      <h2>4. FX 取引と契約・担保の接続および日次マージンコール・プロセス</h2>
+      <p>
+        ここからは、Phase 1〜4 で学んだ個別の FX 取引（<code>TradeState</code> / <code>Trade</code>）が、どのように法的契約・担保ポートフォリオ・マージンコール電文へ接続されるかを、時間軸と参照構造の両面から整理します。
+      </p>
+
+      <h3>4-1. 個別 FX 取引（<code>Trade</code>）からの 2 本の接続線と <code>Collateral</code> の制約</h3>
+      <p>
+        個別の FX 取引（<code>Trade</code>、<code>event-common-type.rosetta:L295-L309</code>）には、法的契約・担保へ接続する 2 つの属性があります。
+      </p>
+      <ol>
+        <li>
+          <strong>契約紐づけ（<code>Trade -&gt; contractDetails -&gt; documentation</code>）</strong>：約定（<code>Execution</code>）に続く契約成立イベント <strong><code>Create_ContractFormation</code></strong>（<code>event-common-func.rosetta:L484-L496</code>）で、<code>ContractFormationInstruction -&gt; legalAgreement</code> に渡された締結済み（<code>agreementDate exists</code>）の ISDA Master Agreement・CSA を <code>trade -&gt; contractDetails -&gt; documentation</code> へ重複排除（<code>distinct</code>）して格納し、<code>state -&gt; positionState</code> を <code>Formed</code> へ遷移させます（検証済み JSON：<code>contract-formation-ir-swap-with-legal-agreement-func-output.json:L654-L694</code>）。
+        </li>
+        <li>
+          <strong>担保義務の紐づけ（<code>Trade -&gt; collateral</code> vs <code>EconomicTerms -&gt; collateral</code>）</strong>：実は <code>Collateral</code> 型は <code>Trade -&gt; collateral</code>（<code>event-common-type.rosetta:L308</code>、<code>Create_Execution</code> の <code>ExecutionInstruction -&gt; collateral</code> から設定：<code>event-common-func.rosetta:L470-L471</code>）と <code>EconomicTerms -&gt; collateral</code>（<code>product-template-type.rosetta:L49</code>）の 2 箇所に存在します。<strong>FX デリバティブ</strong>では担保は当事者間の取引条件・ポートフォリオ管理に属するため <strong><code>Trade -&gt; collateral</code></strong> を使用するのが推奨設計です（<code>EconomicTerms -&gt; collateral</code> は、レポや証券貸借のように担保種別自体が商品価格形成の一部となる SFT 向けであり、<code>PayoutObligationFulfillmentFromTrade</code> <code>event-common-func.rosetta:L2354</code> で参照されます）。
+        </li>
+      </ol>
+
+      <p>
+        <code>Collateral</code> 型（<code>product-collateral-type.rosetta:L17-L33</code>）には 3 つの <code>condition</code> が同時に掛かっており、マッピングレビュー時に誤りやすいポイントです。
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th><code>Collateral</code> の属性構成パターン</th>
+            <th><code>CollateralExists</code><br />(<code>L25-L26</code>)</th>
+            <th><code>Collateralchoice</code><br />(<code>L31-L32</code>)</th>
+            <th><code>CollateralProvisions</code><br />(<code>L28-L29</code>)</th>
+            <th>判定と実務用途</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>independentAmount</code> のみ（任意で <code>collateralProvisions</code>）</td>
+            <td>OK</td>
+            <td>OK</td>
+            <td>OK（不要）</td>
+            <td><strong>適合</strong>：取引固有の独立担保額（例：新興国 NDF の個別 IA）を指定。<code>IndependentAmount</code> は <code>PartyReferencePayerReceiver</code> を継承（<code>L47-L49</code>）。</td>
+          </tr>
+          <tr>
+            <td><code>collateralPortfolio</code>（<code>[metadata reference]</code>）＋ <code>collateralProvisions</code></td>
+            <td>OK</td>
+            <td>OK</td>
+            <td>OK</td>
+            <td><strong>適合（推奨）</strong>：CSA 配下の <code>CollateralPortfolio</code> へ参照接続し、担保種別（<code>Cash</code> / <code>NonCash</code> / <code>CashPool</code>）等の <code>collateralProvisions</code> を併記。</td>
+          </tr>
+          <tr>
+            <td><code>collateralPortfolio</code> のみ（<code>collateralProvisions</code> 欠落）</td>
+            <td>OK</td>
+            <td>OK</td>
+            <td><strong>違反</strong></td>
+            <td><strong>不適合</strong>：<code>if collateralPortfolio exists then collateralProvisions exists</code> に抵触。</td>
+          </tr>
+          <tr>
+            <td><code>independentAmount</code> と <code>collateralPortfolio</code> を両方設定</td>
+            <td>OK</td>
+            <td><strong>違反</strong></td>
+            <td>—</td>
+            <td><strong>不適合</strong>：<code>optional choice independentAmount, portfolioIdentifier, collateralPortfolio</code>（最大 1 つ）に抵触。両方管理する場合はポートフォリオ側の <code>MarginCallBase -&gt; independentAmountBalance</code> で扱う。</td>
+          </tr>
+          <tr>
+            <td><code>portfolioIdentifier</code> のみ設定</td>
+            <td><strong>違反</strong></td>
+            <td>OK</td>
+            <td>—</td>
+            <td><strong>不適合</strong>：<code>CollateralExists</code>（<code>independentAmount</code> か <code>collateralPortfolio</code> が必須）と <code>Collateralchoice</code> の併用により、現行 <code>.rosetta</code> では <code>portfolioIdentifier</code> を単独でも他属性と併用しても制約を通過できない。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>4-2. ポートフォリオ評価・標準スケジュール IM・日次マージンコールの流れ</h3>
+      <p>
+        ISDA Master Agreement ＋ CSA の下では、個別 FX 取引ごとに担保をやり取りするのではなく、同一 CSA 配下の全 FX 取引をポートフォリオへ集約し、ネット時価（VM）またはポートフォリオ IM に基づいて日次でマージンコールを実行します。CDM では次の 4 ステップでデータがつながります。
+      </p>
+
+      <div class="callout" style="background: var(--bg-card);">
+        <div class="callout-title">日次マージンコール＆担保残高のデータフロー（一次ソース対応）</div>
+        <p style="margin-bottom: 0.4rem; font-family: var(--font-mono); font-size: 0.85rem; line-height: 1.9;">
+          <strong>Step 1 集約</strong>：複数 FX <code>TradeState</code> &rarr; <code>Create_ExposureFromTrades</code> &rarr; <code>Exposure</code>（<code>tradePortfolio: PortfolioState</code>, <code>aggregateValue</code>）<br />
+          <strong>Step 2 算出</strong>：<code>MarginCallExposure</code>（VM 時価 / IM = SIMM + Grid）＋ <code>DeliveryAmount</code> / <code>ReturnAmount</code>（Threshold・MTA・Rounding）<br />
+          <strong>Step 3 請求</strong>：<code>MarginCallIssuance</code>（<code>callAmountInBaseCurrency</code>, <code>callAgreementType</code>, <code>regMarginType</code>, <code>callType</code>）<br />
+          <strong>Step 4 応答・反映</strong>：<code>MarginCallResponse</code>（<code>AgreeinFull</code> / <code>PartiallyAgree</code> / <code>Dispute</code> ＋ <code>Delivery</code>/<code>Return</code> 資産明細）&rarr; <code>CollateralPortfolio</code>（<code>collateralPosition</code> / <code>collateralBalance</code>）
+        </p>
+      </div>
+
+      <ul>
+        <li>
+          <strong>Step 1（FX ポートフォリオ集約と <code>Exposure</code>）</strong>：<code>Create_ExposureFromTrades</code>（<code>event-common-func.rosetta:L2321-L2342</code>）は複数の <code>TradeState</code> を <code>Position</code> 群へ変換して <code>Exposure -&gt; tradePortfolio</code>（<code>PortfolioState</code>）を構築します。基準通貨建ての合算評価額を <code>Exposure -&gt; aggregateValue</code> に格納し、規制 IM では <code>MarginCallExposure</code>（<code>event-common-type.rosetta:L717-L730</code>）が <strong><code>overallExposure = simmIMExposure + scheduleGridIMExposure</code></strong>（同一通貨一致を含む：<code>condition OverallExposureSumOfSimmAndScheduleIM</code>）および <strong><code>regMarginType = RegIM</code> 限定</strong>（<code>condition ExposureSimmAndScheduleIMOnly</code>）を検証します。
+        </li>
+        <li>
+          <strong>Step 2（FX 商品の標準スケジュール IM 計算と要求額算出）</strong>：ISDA SIMM の代わりに規制標準表（Grid / Standardized Schedule）で IM を算出する関数群が <code>margin-schedule-func.rosetta</code> に定義されています。<code>StandardizedScheduleProductClass</code>（<code>L99-L116</code>）は Phase 3 で学んだ <code>Qualify_ForeignExchange_*</code> 関数群（Spot/Forward・Swap・NDF・NDS・VanillaOption・NDO）を呼び出して FX 商品を自動分類し、<code>GetStandardizedScheduleMarginRate</code>（<code>L581-L582</code>）が FX 一律の掛目 <strong><code>6.0%</code></strong> を返します。FX Swap では <code>StandardizedScheduleFXSwapNotional</code>（<code>L614-L650</code>）が Far Leg の 2 通貨から <code>USD &rarr; EUR &rarr; JPY &rarr; GBP &rarr; CHF</code> の優先順で片側元本を抽出し、ポートフォリオ全体のネット IM を <code>GetNetInitialMarginFromExposure</code>（<code>L758-L799</code>）が次式（NGR = Net-to-Gross Ratio）で算出します。
+          <div style="text-align: center; margin: 0.75rem 0;">
+            <math display="block">
+              <mrow>
+                <mtext>NetIM</mtext>
+                <mo>=</mo>
+                <mn>0.4</mn>
+                <mo>&times;</mo>
+                <mtext>TotalGIM</mtext>
+                <mo>+</mo>
+                <mn>0.6</mn>
+                <mo>&times;</mo>
+                <mtext>TotalGIM</mtext>
+                <mo>&times;</mo>
+                <mfrac>
+                  <mtext>NetCurrentReplacementCost</mtext>
+                  <mtext>GrossCurrentReplacementCost</mtext>
+                </mfrac>
+              </mrow>
+            </math>
+          </div>
+          さらに <code>CreditSupportAmount</code>・<code>DeliveryAmount</code>・<code>ReturnAmount</code>（<code>legaldocumentation-csa-func.rosetta:L71-L257</code>）では、<i>CSA</i> = max(<i>Margin</i> &minus; <i>Threshold</i>, 0)（<code>MarginApproachEnum -&gt; GreaterOf</code> の場合は Independent Amount との大きい方）から既存差入担保評価額を差し引き、未係争額が <code>minimumTransferAmount</code> 以上の場合のみ端数処理（<strong>Delivery は切上げ <code>RoundingModeEnum -&gt; Up</code>、Return は切下げ <code>RoundingModeEnum -&gt; Down</code></strong>）を適用します。
+        </li>
+        <li>
+          <strong>Step 3（<code>MarginCallIssuance</code> の発行制約）</strong>：<code>MarginCallBase</code>（<code>event-common-type.rosetta:L689-L709</code>）を継承する <code>MarginCallIssuance</code>（<code>L757-L767</code>）は、要求額 <code>callAmountInBaseCurrency</code>、契約種別 <code>callAgreementType</code>、契約パラメータ（MTA・Threshold・Rounding）、規制区分 <code>regMarginType</code>（<code>VM</code> / <code>RegIM</code> / <code>NonRegIM</code>）を保持します。重要な制約として、① <code>regIMRole</code>（<code>Pledgor</code> / <code>Secured</code>）は <code>regMarginType = RegIM</code> の場合のみ指定可能（<code>condition RegIMRoleIMOnly</code> <code>L706-L708</code>）、② <code>MarginCallInstructionType -&gt; callType = ExpectedCall</code> のときは <code>visibilityIndicator</code>（相手方への可視性フラグ）が必須（<code>condition CallTypeExpectedVisibility</code> <code>L765-L767</code>）です。
+        </li>
+        <li>
+          <strong>Step 4（<code>MarginCallResponse</code> と <code>CollateralPortfolio</code> の残高状態管理）</strong>：受取側は <code>MarginCallResponse</code>（<code>event-common-type.rosetta:L774-L779</code>）で <code>marginResponseType</code>（<code>AgreeinFull</code> / <code>PartiallyAgree</code> / <code>Dispute</code>）、合意額 <code>agreedAmountBaseCurrency</code>、および <code>MarginCallResponseAction</code>（<code>marginCallAction: Delivery | Return</code> と移動する <code>collateralPositionComponent: CollateralPosition (1..*)</code>）を返します。担保実残高を管理する <code>CollateralPortfolio</code>（<code>L738-L755</code>）は <code>[rootType]</code> であり、<code>legalAgreement [metadata reference]</code> で根拠 CSA を指しつつ、個別の <code>CollateralPosition</code> と合算の <code>CollateralBalance</code> を保持します。ここでステータス制約に明確な違いがあります。
+          <ul>
+            <li><strong>個別明細 <code>CollateralPosition</code>（<code>L747-L755</code>）</strong>：<code>PositionBase</code> を継承し（<code>required choice product, asset</code> <code>event-position-type.rosetta:L39-L40</code> により現金・国債等の <code>asset</code> と数量 <code>priceQuantity</code> を保持）、<code>condition CollateralPositionStatusSettledOrInTransitOnly</code> によりステータスは <strong><code>SettledAmount</code>（決済済）または <code>InTransitAmount</code>（決済途上）のみ</strong>が許可され、<code>FullAmount</code> は指定できません。</li>
+            <li><strong>合算残高 <code>CollateralBalance</code>（<code>L732-L736</code>）</strong>：基準通貨換算の合算残高（<code>amountBaseCurrency</code>）、<code>payerReceiver</code>（<code>PartyReferencePayerReceiver</code>）、ヘアカット前後区分（<code>haircutIndicator: PreHaircut | PostHaircut</code>）、および <code>FullAmount</code> / <code>SettledAmount</code> / <code>InTransitAmount</code> を表す <code>collateralBalanceStatus</code> を保持します。</li>
+          </ul>
+        </li>
+      </ul>
+
+      <h3>4-3. 実務マッピング・設計レビューの 6 チェックポイント</h3>
+      <p>
+        為替取引と法的契約・担保データを CDM へマッピング・レビューする際は、以下の 6 点を順に点検すると漏れを防げます。
+      </p>
+      <ol>
+        <li><strong>契約識別と Vintage 整合</strong>：VM / IM CSA に <code>creditSupportAgreementMarginType</code> を設定する際、<code>vintage &gt;= 2016</code> と <code>creditSupportAgreementType</code> の必須条件（<code>legaldocumentation-common-type.rosetta:L113-L115, L147-L149</code>）を満たしているか。</li>
+        <li><strong>親契約との締結日整合</strong>：<code>Trade -&gt; contractDetails -&gt; documentation</code> に紐づける <code>LegalAgreement</code>、および CSA の <code>relatedAgreements</code>（ISDA Master）の双方に <code>agreementDate</code> が設定されているか（<code>event-common-type.rosetta:L509-L511</code>、<code>legaldocumentation-common-type.rosetta:L74-L76</code>）。</li>
+        <li><strong>適格担保の配置とヘアカット排他</strong>：CSA 内埋込の <code>eligibleCollateral</code> で <code>appliesTo</code> を空にしているか（<code>legaldocumentation-csa-type.rosetta:L753-L755</code>）、また <code>haircutPercentage</code> と <code>marginPercentage</code> のどちらか一方のみ指定しているか（<code>product-collateral-type.rosetta:L92-L93</code>）。</li>
+        <li><strong>FX 取引への <code>Collateral</code> 接続</strong>：<code>Trade -&gt; collateral</code> で <code>independentAmount</code> と <code>collateralPortfolio</code> を併用していないか、また <code>collateralPortfolio</code> 参照時に <code>collateralProvisions</code> を付与しているか（<code>product-collateral-type.rosetta:L25-L32</code>）。</li>
+        <li><strong>マージンコール区分とロール整合</strong>：VM コールに <code>regIMRole</code>（<code>Pledgor</code> / <code>Secured</code>）を誤設定していないか（<code>event-common-type.rosetta:L706-L708</code>）、また <code>simmIMExposure</code> と <code>scheduleGridIMExposure</code> の合計が <code>overallExposure</code> と同一通貨で一致しているか（<code>L722-L730</code>）。</li>
+        <li><strong>担保明細ステータスの区別</strong>：<code>CollateralPosition -&gt; collateralPositionStatus</code> に合算用の <code>FullAmount</code> を入れず、<code>SettledAmount</code> または <code>InTransitAmount</code> を用いているか（<code>event-common-type.rosetta:L752-L755</code>）。</li>
+      </ol>
+    </section>
+
+    <!-- Section 5: Interactive Mapping Challenge -->
+    <section>
+      <h2>5. 実践演習①：実務データ項目 &harr; <code>.rosetta</code> 構造マッピング演習</h2>
+      <p>
+        実務の FX 契約・適格担保・マージンコール要件に対し、一次ソースの制約に適合する CDM 表現を選択して「検証」を押してください。
+      </p>
+
+      <div class="mapping-challenge">
+        <!-- Mapping 1 -->
+        <div class="mapping-item"
+          data-answer="legalAgreementIdentification に publisher: ISDA, governingLaw: GBEN, vintage: 2016 と agreementName（agreementType: CreditSupportAgreement, creditSupportAgreementType: CreditSupportAnnex, creditSupportAgreementMarginType: VariationMargin）を設定し、relatedAgreements で締結済み ISDA 2002 Master Agreement を参照する"
+          data-explanation="<code>LegalAgreementIdentification -&gt; condition CSAMarginType</code>（<code>legaldocumentation-common-type.rosetta:L113-L115</code>）は <code>creditSupportAgreementMarginType</code> 設定時に <code>creditSupportAgreementType exists and vintage &gt;= 2016</code> を要求します。また <code>LegalAgreement -&gt; condition ConsistentlyExecutedAgreements</code>（<code>L74-L76</code>）により、締結済み CSA の <code>relatedAgreements</code> にも <code>agreementDate</code> が必要です。">
+          <div class="mapping-prompt">
+            演習 1：ISDA 2002 Master Agreement（英国法・締結済）の下で締結した「ISDA 2016 Variation Margin CSA（英国法）」を <code>LegalAgreement</code> として正規に識別・関連づける構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="ISDA 2002 Master Agreement の Agreement 内に masterAgreementElections と creditSupportAgreementElections を両方並べて 1 本の LegalAgreement に統合する">ISDA 2002 Master Agreement の Agreement 内に masterAgreementElections と creditSupportAgreementElections を両方並べて 1 本の LegalAgreement に統合する</option>
+              <option value="legalAgreementIdentification に publisher: ISDA, governingLaw: GBEN, vintage: 2016 と agreementName（agreementType: CreditSupportAgreement, creditSupportAgreementType: CreditSupportAnnex, creditSupportAgreementMarginType: VariationMargin）を設定し、relatedAgreements で締結済み ISDA 2002 Master Agreement を参照する">legalAgreementIdentification に publisher: ISDA, governingLaw: GBEN, vintage: 2016 と agreementName（agreementType: CreditSupportAgreement, creditSupportAgreementType: CreditSupportAnnex, creditSupportAgreementMarginType: VariationMargin）を設定し、relatedAgreements で締結済み ISDA 2002 Master Agreement を参照する</option>
+              <option value="vintage に親契約と同じ 2002 を設定し、creditSupportAgreementMarginType に VariationMargin を設定する">vintage に親契約と同じ 2002 を設定し、creditSupportAgreementMarginType に VariationMargin を設定する</option>
+              <option value="agreementType を MasterAgreement のままにし、creditSupportAgreementType に CreditSupportAnnex を併記する">agreementType を MasterAgreement のままにし、creditSupportAgreementType に CreditSupportAnnex を併記する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 2 -->
+        <div class="mapping-item"
+          data-answer="EligibleCollateralCriteria の collateralCriteria に AllCriteria（AssetType: Security/Debt, CollateralIssuerType: SovereignCentralBank, IssuerCountryOfOrigin: US, CurrencyCodeEnum: USD, AssetMaturity: RemainingMaturity 1Y-10Y）を組み、treatment -> valuationTreatment に haircutPercentage: 0.02 と fxHaircutPercentage: 0.08 を設定する（marginPercentage は空）"
+          data-explanation="<code>CollateralValuationTreatment -&gt; condition HaircutPercentageOrMarginPercentage</code>（<code>product-collateral-type.rosetta:L92-L93</code>）は <code>haircutPercentage</code> と <code>marginPercentage</code> の <code>required choice</code> 排他制約を課しています。割引率（2% = <code>0.02</code>）を使う場合、<code>marginPercentage</code> は空とし、通貨不一致割引は <code>fxHaircutPercentage: 0.08</code> へ設定します。">
+          <div class="mapping-prompt">
+            演習 2：「残存期間 1〜10 年の米国債（USD 建）・ヘアカット 2%・通貨不一致時の FX ヘアカット 8%」を <code>EligibleCollateralCriteria</code> へマッピングする正規の構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="CollateralValuationTreatment に haircutPercentage: 0.02 と marginPercentage: 0.98 を両方設定して評価率 98% を明示する">CollateralValuationTreatment に haircutPercentage: 0.02 と marginPercentage: 0.98 を両方設定して評価率 98% を明示する</option>
+              <option value="EligibleCollateralCriteria の collateralCriteria に AllCriteria（AssetType: Security/Debt, CollateralIssuerType: SovereignCentralBank, IssuerCountryOfOrigin: US, CurrencyCodeEnum: USD, AssetMaturity: RemainingMaturity 1Y-10Y）を組み、treatment -> valuationTreatment に haircutPercentage: 0.02 と fxHaircutPercentage: 0.08 を設定する（marginPercentage は空）">EligibleCollateralCriteria の collateralCriteria に AllCriteria（AssetType: Security/Debt, CollateralIssuerType: SovereignCentralBank, IssuerCountryOfOrigin: US, CurrencyCodeEnum: USD, AssetMaturity: RemainingMaturity 1Y-10Y）を組み、treatment -&gt; valuationTreatment に haircutPercentage: 0.02 と fxHaircutPercentage: 0.08 を設定する（marginPercentage は空）</option>
+              <option value="AnyCriteria で国債・米国・USD・残存期間を結合し、valuationTreatment には haircutPercentage: 2.0 と fxHaircutPercentage: 8.0 をパーセント整数で入力する">AnyCriteria で国債・米国・USD・残存期間を結合し、valuationTreatment には haircutPercentage: 2.0 と fxHaircutPercentage: 8.0 をパーセント整数で入力する</option>
+              <option value="collateralCriteria に SpecificAsset を指定し、treatment -> isIncluded を False にして集中限度に MarketCapitalisation を設定する">collateralCriteria に SpecificAsset を指定し、treatment -&gt; isIncluded を False にして集中限度に MarketCapitalisation を設定する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 3 -->
+        <div class="mapping-item"
+          data-answer="Trade -> contractDetails -> documentation に締結済み ISDA Master / CSA を格納し、Trade -> collateral には collateralPortfolio（[metadata reference]）と collateralProvisions を設定する（independentAmount や portfolioIdentifier は併記しない）"
+          data-explanation="<code>Collateral</code>（<code>product-collateral-type.rosetta:L17-L33</code>）では <code>condition Collateralchoice</code> により <code>independentAmount</code>・<code>portfolioIdentifier</code>・<code>collateralPortfolio</code> は最大 1 つしか設定できず、さらに <code>condition CollateralProvisions</code> により <code>collateralPortfolio</code> 存在時は <code>collateralProvisions</code> が必須です。">
+          <div class="mapping-prompt">
+            演習 3：約定後の NDF 取引（<code>Trade</code>）を締結済み ISDA/CSA と担保ポートフォリオ（<code>CollateralPortfolio</code>）へ接続する際の、<code>condition</code> に適合する正規マッピングは？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Trade -> collateral に portfolioIdentifier だけを格納し、collateralPortfolio と collateralProvisions は省略する">Trade -&gt; collateral に portfolioIdentifier だけを格納し、collateralPortfolio と collateralProvisions は省略する</option>
+              <option value="Trade -> collateral に independentAmount と collateralPortfolio の両方を設定し、collateralProvisions は空にする">Trade -&gt; collateral に independentAmount と collateralPortfolio の両方を設定し、collateralProvisions は空にする</option>
+              <option value="Trade -> contractDetails -> documentation に締結済み ISDA Master / CSA を格納し、Trade -> collateral には collateralPortfolio（[metadata reference]）と collateralProvisions を設定する（independentAmount や portfolioIdentifier は併記しない）">Trade -&gt; contractDetails -&gt; documentation に締結済み ISDA Master / CSA を格納し、Trade -&gt; collateral には collateralPortfolio（[metadata reference]）と collateralProvisions を設定する（independentAmount や portfolioIdentifier は併記しない）</option>
+              <option value="Trade -> contractDetails -> documentation に agreementDate 未設定のドラフト CSA を紐づけ、Create_ContractFormation を実行する">Trade -&gt; contractDetails -&gt; documentation に agreementDate 未設定のドラフト CSA を紐づけ、Create_ContractFormation を実行する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 4 -->
+        <div class="mapping-item"
+          data-answer="regMarginType を VM とし、regIMRole は空にする。MarginCallIssuance -> callAmountInBaseCurrency に 1,250,000 USD（Delivery のため 10,000 USD 単位で切上げ）を設定する"
+          data-explanation="<code>MarginCallBase -&gt; condition RegIMRoleIMOnly</code>（<code>event-common-type.rosetta:L706-L708</code>）により <code>regIMRole</code>（<code>Pledgor</code> / <code>Secured</code>）は <code>regMarginType = RegIM</code> の場合のみ許可されます。また <code>DeliveryAmount</code>（<code>legaldocumentation-csa-func.rosetta:L248-L255</code>）は端数処理に <code>RoundingModeEnum -&gt; Up</code>（切上げ）を用います。">
+          <div class="mapping-prompt">
+            演習 4：VM CSA（MTA <code>500,000 USD</code>・端数処理 <code>10,000 USD</code>）で未係争の差入不足額が <code>1,243,000 USD</code> となった際、<code>MarginCallIssuance</code> の正規設定は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="regMarginType を VM、regIMRole を Pledgor とし、callAmountInBaseCurrency に 1,240,000 USD（切下げ）を設定する">regMarginType を VM、regIMRole を Pledgor とし、callAmountInBaseCurrency に 1,240,000 USD（切下げ）を設定する</option>
+              <option value="regMarginType を VM とし、regIMRole は空にする。MarginCallIssuance -> callAmountInBaseCurrency に 1,250,000 USD（Delivery のため 10,000 USD 単位で切上げ）を設定する">regMarginType を VM とし、regIMRole は空にする。MarginCallIssuance -&gt; callAmountInBaseCurrency に 1,250,000 USD（Delivery のため 10,000 USD 単位で切上げ）を設定する</option>
+              <option value="regMarginType を RegIM に変更して regIMRole を Secured とし、callType を ExpectedCall・visibilityIndicator を空にする">regMarginType を RegIM に変更して regIMRole を Secured とし、callType を ExpectedCall・visibilityIndicator を空にする</option>
+              <option value="未係争額が MTA を超えているため MTA 分の 500,000 USD を控除した 750,000 USD を callAmountInBaseCurrency に設定する">未係争額が MTA を超えているため MTA 分の 500,000 USD を控除した 750,000 USD を callAmountInBaseCurrency に設定する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 5 -->
+        <div class="mapping-item"
+          data-answer="CollateralPortfolio 内の個別資産明細である CollateralPosition には SettledAmount または InTransitAmount のみを設定し、両者を合算した残高は CollateralBalance（collateralBalanceStatus: FullAmount, haircutIndicator: PostHaircut）に記録する"
+          data-explanation="<code>CollateralPosition -&gt; condition CollateralPositionStatusSettledOrInTransitOnly</code>（<code>event-common-type.rosetta:L752-L755</code>）により、個別明細 <code>CollateralPosition</code> には <code>FullAmount</code> を設定できません。決済済＋決済途上の合算残高やヘアカット前後区分は <code>CollateralBalance</code>（<code>L732-L736</code>）が担います。">
+          <div class="mapping-prompt">
+            演習 5：決済済みの米国債と、本日のマージンコール応答で送金途上（In-Transit）の USD 現金を <code>CollateralPortfolio</code> に記録する際の正規のステータス配置は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="CollateralPosition 2 件の collateralPositionStatus をともに FullAmount とし、CollateralBalance は省略する">CollateralPosition 2 件の collateralPositionStatus をともに FullAmount とし、CollateralBalance は省略する</option>
+              <option value="決済途上の USD 現金は TradeState -> transferHistory にのみ記録し、CollateralPosition には決済完了まで追加できない">決済途上の USD 現金は TradeState -&gt; transferHistory にのみ記録し、CollateralPosition には決済完了まで追加できない</option>
+              <option value="CollateralPortfolio 内の個別資産明細である CollateralPosition には SettledAmount または InTransitAmount のみを設定し、両者を合算した残高は CollateralBalance（collateralBalanceStatus: FullAmount, haircutIndicator: PostHaircut）に記録する">CollateralPortfolio 内の個別資産明細である CollateralPosition には SettledAmount または InTransitAmount のみを設定し、両者を合算した残高は CollateralBalance（collateralBalanceStatus: FullAmount, haircutIndicator: PostHaircut）に記録する</option>
+              <option value="米国債と USD 現金を 1 件の CollateralPosition にまとめ、product と asset の両方を同時に格納する">米国債と USD 現金を 1 件の CollateralPosition にまとめ、product と asset の両方を同時に格納する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 6: Retrieval Practice Quiz -->
+    <section>
+      <h2>6. 実践演習②：記憶定着 4 択クイズ（Retrieval Practice）</h2>
+      <p>
+        本文を見ずに、<code>LegalAgreement</code>・<code>EligibleCollateralCriteria</code>・<code>Collateral</code>・<code>MarginCall*</code> の一次ソース制約を記憶から引き出して回答してください。
+      </p>
+
+      <div class="quiz-container">
+        <!-- Q1: Correct = index 1 (All 4 options = 27 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>LegalAgreementIdentification -&gt; condition CSAMarginType</code>（<code>legaldocumentation-common-type.rosetta:L113-L115</code>）は、<code>creditSupportAgreementMarginType</code>（<code>VariationMargin</code> / <code>InitialMargin</code>）が存在する場合、<code>creditSupportAgreementType</code> の存在と <code>vintage &gt;= 2016</code> を要求します。">
+          <div class="quiz-q-title">
+            Q1. <code>LegalAgreementIdentification</code> で <code>creditSupportAgreementMarginType</code> を指定する際の一次ソース制約はどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">基本契約の種別が存在し発行年が一九九四年以降であること</button>
+            <button class="quiz-option-btn">担保契約の種別が存在し発行年が二〇一六年以降であること</button>
+            <button class="quiz-option-btn">準拠法が英国法か米国法で当事者数が三社以上存在すること</button>
+            <button class="quiz-option-btn">包括契約の属性が存在し二社間の条項本体が省略されること</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q2: Correct = index 3 (All 4 options = 28 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="<code>PostingObligationsElection -&gt; condition ConsistentParty</code>（<code>legaldocumentation-csa-type.rosetta:L753-L755</code>）は、CSA 内の <code>eligibleCollateral</code> が存在する場合にその <code>appliesTo count = 0</code>（空であること）を要求します。上位の <code>PostingObligationsElection -&gt; party</code> との重複指定を防ぐためです。">
+          <div class="quiz-q-title">
+            Q2. CSA 内の <code>PostingObligationsElection -&gt; eligibleCollateral</code> に課される <code>condition ConsistentParty</code> の内容はどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">適格担保基準の適用当事者欄に両当事者を必ず設定させること</button>
+            <button class="quiz-option-btn">適格担保基準の割引率と担保掛目を同時に必ず設定させること</button>
+            <button class="quiz-option-btn">適格担保基準の包含フラグを常に偽へ固定して除外させること</button>
+            <button class="quiz-option-btn">適格担保基準の適用当事者欄を空にし上位と重複させないこと</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q3: Correct = index 0 (All 4 options = 28 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>CollateralValuationTreatment -&gt; condition HaircutPercentageOrMarginPercentage</code>（<code>product-collateral-type.rosetta:L92-L93</code>）は <code>required choice haircutPercentage, marginPercentage</code> であり、割引率（<code>0 &le; h &lt; 1</code>）か担保掛目（<code>m &ge; 1</code>）のどちらか一方のみが必須です。">
+          <div class="quiz-q-title">
+            Q3. <code>CollateralValuationTreatment</code> における <code>haircutPercentage</code> と <code>marginPercentage</code> の関係として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">割引率と掛目のどちらか一方のみ必須で併用や双方省略は不可</button>
+            <button class="quiz-option-btn">割引率と掛目を常に両方設定し合計が一となる整合性を求める</button>
+            <button class="quiz-option-btn">為替ヘアカットを設定する際は割引率と掛目を両方省略できる</button>
+            <button class="quiz-option-btn">割引率は一以上とし掛目は零以上一未満の範囲で入力する規定</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q4: Correct = index 2 (All 4 options = 28 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>Collateral</code>（<code>product-collateral-type.rosetta:L25-L32</code>）は、<code>CollateralExists</code>（<code>independentAmount</code> か <code>collateralPortfolio</code> が必須）、<code>Collateralchoice</code>（3 属性から最大 1 つ）、および <code>CollateralProvisions</code>（<code>collateralPortfolio</code> 存在時は <code>collateralProvisions</code> 必須）の 3 条件を課しています。">
+          <div class="quiz-q-title">
+            Q4. <code>Trade -&gt; collateral</code>（<code>Collateral</code> 型）で <code>collateralPortfolio</code> を参照設定する際の一次ソース制約はどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">独立担保額とポートフォリオ識別子を必ず併記する規定である</button>
+            <button class="quiz-option-btn">担保条項属性は必ず省略し参照先ポートフォリオのみ設定する</button>
+            <button class="quiz-option-btn">独立担保額とは排他であり担保条項属性を必ず併せて設定する</button>
+            <button class="quiz-option-btn">経済条件側の担保属性にも同一参照を必ず複製する規定である</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q5: Correct = index 1 (All 4 options = 28 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>CollateralPosition -&gt; condition CollateralPositionStatusSettledOrInTransitOnly</code>（<code>event-common-type.rosetta:L752-L755</code>）は <code>SettledAmount</code> または <code>InTransitAmount</code> のみを許可します。また <code>MarginCallBase -&gt; condition RegIMRoleIMOnly</code>（<code>L706-L708</code>）は <code>regIMRole</code> を <code>RegIM</code> のみに制限します。">
+          <div class="quiz-q-title">
+            Q5. マージンコールおよび担保残高モデル（<code>event-common-type.rosetta</code>）の制約として一次ソースに適合するものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">担保明細は全額区分のみ許可し決済済と途上は禁止される規定</button>
+            <button class="quiz-option-btn">担保明細は決済済か途上のみ許可し規制ロールは規制当初限定</button>
+            <button class="quiz-option-btn">変動証拠金コールでも担保差入側と受領側の規制ロールが必須</button>
+            <button class="quiz-option-btn">全体エクスポージャーはシムと標準表の大きい方と一致させる</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer: Primary Source Recommendation & Agent Reminder -->
+    <footer class="lesson-footer">
+      <div class="callout">
+        <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>法的契約・ISDA Master・CSA の型定義と列挙型</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/legaldocumentation-common-type.rosetta</code>（<code>AgreementTerms</code> L60-L64、<code>LegalAgreement</code> L66-L90、<code>LegalAgreementBase</code> L92-L100、<code>LegalAgreementIdentification</code> L102-L115、<code>AgreementName</code> L117-L157、<code>UmbrellaAgreement</code> L159-L190、<code>Agreement</code> L221-L229）、<code>legaldocumentation-common-enum.rosetta</code>（<code>ContractualDefinitionsEnum</code> L6-L26、<code>GoverningLawEnum</code> L103-L128、<code>LegalAgreementTypeEnum</code> L224-L233）、<code>legaldocumentation-master-type.rosetta</code>（<code>MasterAgreementSchedule</code> / <code>MasterAgreementElections</code> L9-L51）、<code>legaldocumentation-master-isda-type.rosetta</code>（<code>isda.MasterAgreement</code> L15-L179）、<code>legaldocumentation-master-enum.rosetta</code>（<code>MasterAgreementTypeEnum</code> L6-L45）、<code>legaldocumentation-csa-type.rosetta</code>（<code>CreditSupportAgreementElections</code> L38-L100、<code>FxHaircutCurrency</code> L572-L584、<code>PostingObligations</code> L730-L755、<code>BaseAndEligibleCurrency</code> / <code>CoveredTransactions</code> / <code>CreditSupportObligations*</code> / <code>Threshold</code> / <code>MinimumTransferAmount</code> L970-L1210）、<code>legaldocumentation-csa-enum.rosetta</code>（<code>RegulatoryRegimeEnum</code> L32-L49、<code>MarginApproachEnum</code> L51-L55、<code>ExposureScopeProductEnum</code> L365-L368）
+          </li>
+          <li>
+            <strong>適格担保・担保義務・利息・判定／計算関数</strong>：<code>product-collateral-type.rosetta</code>（<code>Collateral</code> L17-L33、<code>CollateralValuationTreatment</code> L62-L93、<code>EligibleCollateralSpecification</code> L95-L103、<code>EligibleCollateralCriteria</code> / <code>CollateralTreatment</code> / <code>ConcentrationLimit</code> L112-L173、<code>choice CollateralCriteria</code> L215-L245、<code>DistributionAndInterestPayment</code> L248-L340）、<code>product-collateral-enum.rosetta</code>（<code>CollateralTypeEnum</code> L6-L9、<code>CreditSupportAgreementTypeEnum</code> L26-L30、<code>CollateralMarginTypeEnum</code> L47-L49）、<code>product-collateral-func.rosetta</code>（<code>CheckEligibilityByDetails</code> / <code>CheckCriteria</code> L60-L120）、<code>legaldocumentation-csa-func.rosetta</code>（<code>PostedCreditSupportItemAmount</code> L8-L36、<code>CreditSupportAmount</code> / <code>ReturnAmount</code> / <code>DeliveryAmount</code> L71-L257）、<code>margin-schedule-func.rosetta</code>（<code>BuildStandardizedSchedule</code> / <code>StandardizedScheduleProductClass</code> / <code>StandardizedScheduleFXSwapNotional</code> / <code>GetNetInitialMarginFromExposure</code> L13-L116, L581-L650, L758-L799）
+          </li>
+          <li>
+            <strong>取引接続・マージンコール・契約改定・検証済み JSON</strong>：<code>event-common-type.rosetta</code>（<code>ContractFormationInstruction</code> L25-L29、<code>AgreementEvent</code> L70-L96、<code>Trade</code> L295-L309、<code>ContractDetails</code> L503-L511、<code>MarginCallBase</code> / <code>Exposure</code> / <code>MarginCallExposure</code> / <code>CollateralBalance</code> / <code>CollateralPortfolio</code> / <code>CollateralPosition</code> / <code>MarginCallIssuance</code> / <code>MarginCallResponse</code> L689-L779）、<code>event-common-enum.rosetta</code>（<code>CallTypeEnum</code> / <code>MarginCallActionEnum</code> / <code>CollateralStatusEnum</code> / <code>MarginCallResponseTypeEnum</code> / <code>RegMarginTypeEnum</code> / <code>RegIMRoleEnum</code> / <code>HaircutIndicatorEnum</code> L80-L110、<code>AgreementEventIntentEnum</code> L184-L190）、<code>event-common-func.rosetta</code>（<code>Create_ContractFormation</code> L484-L496、<code>Create_ExposureFromTrades</code> L2321-L2342、<code>Create_AgreementEvent</code> L2418-L2542）、検証済み JSON <code>common-domain-model/rosetta-source/src/main/resources/functions/business-event/contract-formation/contract-formation-ir-swap-with-legal-agreement-func-input.json</code>・<code>contract-formation-ir-swap-with-legal-agreement-func-output.json</code>
+          </li>
+        </ul>
+      </div>
+
+      <div class="callout callout-mission">
+        <div class="callout-title">💬 講師（エージェント）への質問＆コース完了後のステップ</div>
+        <p style="margin-bottom: 0;">
+          これで全 5 フェーズ・15 レッスン（Phase 1 全体鳥瞰 〜 Phase 5 法的契約・担保管理）のカリキュラムが一通り揃いました。自社の ISDA/CSA パラメータ表や適格担保スケジュール（ECS）の JSON マッピング演習、FX オプション＋CSA の実案件レビュー、あるいは気になる特定テーマの深掘り・リファレンス追加など、いつでも講師（エージェント）に質問してください（<a href="./index.html">カリキュラム一覧へ戻る</a>）。
+        </p>
+      </div>
+
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>
