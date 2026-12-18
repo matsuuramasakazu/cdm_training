@@ -307,47 +307,48 @@
     <section id="workflow-functions">
       <h2>3. ワークフロー層 <code>Create_*WorkflowStep</code> 関数群と一次ソース上の注意点</h2>
       <p>
-        ワークフロー軸の遷移は <code>event-workflow-func.rosetta</code> の 6 関数で定義されています（内側の取引状態遷移を実行する <code>Create_BusinessEvent</code>・<code>Create_TradeState</code>・13 プリミティブ遷移関数の実装構造は <a href="./lifecycle-create-functions-guide.html">Reference: ライフサイクル Create_* 関数 &amp; PrimitiveInstruction 構造リファレンス</a> を参照）。
+        ワークフロー軸の遷移は <code>event-workflow-func.rosetta</code> の 6 関数で定義されています。重要な設計上の特徴は、<strong><code>previousWorkflowStep</code> に「確定済ステップ」しか渡せない関数（<code>Create_WorkflowStep</code>）と、「提案ステップ」を受け付ける専用関数（<code>Create_Proposed / Accepted / RejectedWorkflowStep</code>）が用途ごとに分離されている</strong>点です（内側の取引状態遷移を実行する <code>Create_BusinessEvent</code>・<code>Create_TradeState</code>・13 プリミティブ遷移関数の実装構造は <a href="./lifecycle-create-functions-guide.html">Reference: ライフサイクル Create_* 関数 &amp; PrimitiveInstruction 構造リファレンス</a> を参照）。
       </p>
 
       <table>
         <thead>
           <tr>
-            <th style="width: 31%;">関数名（行番号）</th>
-            <th style="width: 17%;"><code>output</code> 型</th>
-            <th style="width: 52%;">役割と主な事前条件（<code>condition</code>）</th>
+            <th style="width: 21%;">関数名<br />（行番号・<code>output</code>）</th>
+            <th style="width: 27%;">関数の用途<br />（制約が設けられている理由）</th>
+            <th style="width: 28%;">直前に参照できるステップの制約<br />（<code>previousWorkflowStep</code> / <code>proposedWorkflowStep</code>）</th>
+            <th style="width: 24%;">生成されるステップと <code>action</code> 制約</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td><code>Create_WorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L15-L66</span></td>
-            <td><code>WorkflowStep (1..1)</code></td>
-            <td>確定済 <code>businessEvent</code> の新規起票（<code>New</code>）、訂正（<code>Correct</code>）、または取消（<code>Cancel</code>：<code>businessEvent</code> なし）。直前ステップがある場合は <code>businessEvent</code> 必須かつ <code>action &lt;&gt; Cancel</code>（<code>L29-L42</code>）。</td>
+            <td><code>Create_WorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L15-L66</span><br /><code>output: WorkflowStep (1..1)</code></td>
+            <td><strong>提案フローを経ない確定イベント専用</strong>。すでに確定済みの <code>businessEvent</code> を初回起票（<code>New</code>）、別イベントへ連鎖起票（<code>New -&gt; New</code>）、または確定記録の訂正・取消を行う。提案の承認・却下は専用関数へ分離しているため提案ステップは受け付けない。</td>
+            <td><strong>なし（任意）</strong>、または<strong>確定済（<code>businessEvent</code> あり）かつ <code>action &lt;&gt; Cancel</code></strong>（<code>condition PreviousBusinessEventExists</code>, <code>L29-L31</code> / <code>CancelledPreviousStep</code>, <code>L37-L38</code>）。<br /><strong>提案ステップ（<code>proposedEvent</code>）は指定不可</strong>。</td>
+            <td>直前なし：<code>action = New</code> のみ（<code>NewAction</code>, <code>L40-L42</code>）＋ <code>businessEvent</code>。<br />直前あり（<code>New</code> / <code>Correct</code>）：<code>New</code>・<code>Correct</code>（<code>businessEvent</code> あり）または <code>Cancel</code>（<code>businessEvent</code> なし、<code>ActionEnumChange</code>, <code>L33-L35</code>）。</td>
           </tr>
           <tr>
-            <td><code>Create_ProposedWorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L146-L193</span></td>
-            <td><code>WorkflowStep (1..1)</code></td>
-            <td>未確定提案（<code>proposedEvent</code>）の起票または訂正。直前なし・直前確定済なら <code>action = New</code> のみ（<code>condition NewAction</code>, <code>L165-L167</code>）、直前が提案中（<code>New</code> / <code>Correct</code>）なら <code>action = Correct</code> のみ（<code>condition CorrectAction</code>, <code>L161-L163</code>）。</td>
+            <td><code>Create_ProposedWorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L146-L193</span><br /><code>output: WorkflowStep (1..1)</code></td>
+            <td><strong>未確定イベントの提案・提案訂正専用</strong>。直前が「なし／確定済」なら新たな提案（<code>New</code>）、直前が「提案中」ならその修正（<code>Correct</code>）として区別するため、直前の種別で許可される <code>action</code> を切り替えている。</td>
+            <td><strong>なし（任意）</strong>、<strong>確定済（<code>businessEvent</code> あり）</strong>、または<strong>提案中（<code>proposedEvent</code> あり、かつ <code>action</code> が <code>New</code> / <code>Correct</code>）</strong>。</td>
+            <td>直前なし・直前確定済：<code>action = New</code> のみ（<code>NewAction</code>, <code>L165-L167</code>）。<br />直前が提案中：<code>action = Correct</code> のみ（<code>CorrectAction</code>, <code>L161-L163</code>）。<br />いずれも <code>proposedEvent</code>（＋任意 <code>approval</code>）と <code>previousWorkflowStep</code>（<code>L187-L190</code>）を設定。</td>
           </tr>
           <tr>
-            <td><code>Create_AcceptedWorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L68-L109</span></td>
-            <td><code>WorkflowStep (1..1)</code></td>
-            <td>別途生成済みの <code>businessEvent</code> を受け取り、提案ステップ（<code>proposedEvent</code> 存在、未取消・未却下：<code>L81-L88</code>）を承認確定ステップへ遷移させ、<code>previousWorkflowStep</code> を接続。</td>
+            <td><code>Create_AcceptedWorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L68-L109</span><br /><code>Create_AcceptedWorkflowStepFromInstruction</code><br /><span class="cite-badge">event-workflow-func.rosetta:L111-L145</span><br /><code>output: WorkflowStep (1..1)</code></td>
+            <td><strong>提案の承認・確定専用</strong>。提案済みの命令を承認して <code>businessEvent</code> へ昇格させる責務に特化しているため、直前は必ず有効な提案ステップに限定される（<code>FromInstruction</code> は <code>proposedEvent</code> から <code>Create_BusinessEvent</code> を自動呼出、<code>L136-L141</code>）。</td>
+            <td><strong><code>proposedEvent</code> あり必須</strong>（<code>condition ProposedEventExists</code>, <code>L81-L82, L118-L119</code>）、かつ <strong><code>action &lt;&gt; Cancel</code></strong>（<code>L84-L85, L121-L122</code>）・<strong><code>rejected &lt;&gt; True</code></strong>（<code>L87-L88, L124-L125</code>）。<br /><strong>なし／確定済ステップは指定不可</strong>。</td>
+            <td><code>businessEvent</code> ＋ <code>previousWorkflowStep</code>（<code>proposedWorkflowStep as-key</code>）を設定。<br />※前者は <code>action</code> 未設定、<code>FromInstruction</code> は直前提案の <code>action</code> を引き継ぐ（<code>L127</code>）。</td>
           </tr>
           <tr>
-            <td><code>Create_AcceptedWorkflowStepFromInstruction</code><br /><span class="cite-badge">event-workflow-func.rosetta:L111-L145</span></td>
-            <td><code>WorkflowStep (1..1)</code></td>
-            <td>提案ステップ内の <code>proposedEvent</code>（<code>EventInstruction</code>）を直接 <code>Create_BusinessEvent</code>（<code>L136-L141</code>）へ渡して <code>businessEvent</code> を自動生成し、承認確定ステップを返す。</td>
+            <td><code>Create_RejectedWorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L195-L221</span><br /><code>output: WorkflowStep (1..1)</code></td>
+            <td><strong>提案の却下専用</strong>。未確定の提案を不成立として終端させる用途に限定される（確定済みの <code>businessEvent</code> は却下ではなく <code>Create_WorkflowStep</code> の <code>Cancel</code> で取り消す）。</td>
+            <td><strong><code>proposedEvent</code> あり必須</strong>（<code>condition ProposedEventExists</code>, <code>L205-L206</code>）。<br /><strong>なし／確定済ステップは指定不可</strong>。</td>
+            <td><code>rejected = True</code> ＋ <code>previousWorkflowStep</code>（<code>proposedWorkflowStep as-key</code>）を設定（<code>businessEvent</code> / <code>proposedEvent</code> なし、<code>action</code> 未設定）。</td>
           </tr>
           <tr>
-            <td><code>Create_RejectedWorkflowStep</code><br /><span class="cite-badge">event-workflow-func.rosetta:L195-L221</span></td>
-            <td><code>WorkflowStep (1..1)</code></td>
-            <td>提案ステップ（<code>condition ProposedEventExists</code>, <code>L205-L206</code>）を却下し、<code>rejected = True</code> と <code>previousWorkflowStep</code> を設定したステップを返す（<code>businessEvent</code> / <code>proposedEvent</code> なし）。</td>
-          </tr>
-          <tr>
-            <td><code>Create_Workflow</code><br /><span class="cite-badge">event-workflow-func.rosetta:L223-L228</span></td>
-            <td><code>Workflow (1..1)</code></td>
-            <td>複数の <code>WorkflowStep (1..*)</code> を一連の <code>Workflow -&gt; steps</code> コンテナへまとめる。</td>
+            <td><code>Create_Workflow</code><br /><span class="cite-badge">event-workflow-func.rosetta:L223-L228</span><br /><code>output: Workflow (1..1)</code></td>
+            <td>生成済みの <code>WorkflowStep</code> 群を 1 つのワークフロー配列コンテナへ束ねる。</td>
+            <td>制約なし（<code>steps WorkflowStep (1..*)</code> を受け取るのみ）。</td>
+            <td><code>Workflow -&gt; steps</code> にステップ配列を格納して返す。</td>
           </tr>
         </tbody>
       </table>

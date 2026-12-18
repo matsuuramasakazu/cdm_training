@@ -1044,7 +1044,7 @@
     <span class="kw">output</span>:
         workflowStep <span class="ty">WorkflowStep</span> (1..1)
 
-    <span class="cd">condition</span> PreviousBusinessEventExists: <span class="cm">// 直前ステップには確定済み businessEvent が必須</span>
+    <span class="cd">condition</span> PreviousBusinessEventExists: <span class="cm">// Create_WorkflowStep 専用の制約：確定連鎖用のため直前に businessEvent 必須（直前が提案なら 6-3 の専用関数を使用）</span>
         <span class="kw">if</span> previousWorkflowStep <span class="kw">exists</span>
         <span class="kw">then</span> previousWorkflowStep -> businessEvent <span class="kw">exists</span>
 
@@ -1067,62 +1067,63 @@
         <li><strong>取消フロー（<code>New</code> → <code>Cancel</code>、必要なら独立した新 <code>New</code>）</strong>：存在しなかった誤約定の Step 1（<code>action: New</code>）に対し、Step 2 で <code>action: Cancel</code>、<code>previousWorkflowStep</code> に Step 1 の参照を設定し、<strong><code>businessEvent</code> は空（absent）</strong>にします（<code>cancellation-func-output.json:L658-L679</code>）。<code>condition CancelledPreviousStep</code>（<code>L37-L38</code>）により <code>Cancel</code> ステップの後ろには繋げないため、その後に正しい別取引を記録する場合は <code>previousWorkflowStep</code> を持たない新しい Step 3（<code>action: New</code>）として起票します。</li>
       </ul>
 
-      <h3>6-3. 提案中イベント（<code>proposedEvent</code>）のワークフロー遷移（提案・訂正・却下・承認）</h3>
+      <h3>6-3. 提案フロー（<code>proposedEvent</code>）と全ワークフロー遷移の一覧（確定系①〜③・提案系④〜⑦）</h3>
       <p>
-        一方、まだ当事者間で合意・確定していない段階では、<code>businessEvent</code> の代わりに <strong><code>proposedEvent (EventInstruction)</code></strong> を使って提案〜承認のワークフローを回します（<code>event-workflow-func.rosetta:L68-L221</code>）。確定済みステップとの重要な違いは、<strong>提案中のステップに対しては <code>Correct</code>（提案の修正）は可能だが <code>Cancel</code> は使えず、不成立は <code>rejected = True</code>（却下）で表す</strong>点です。
+        まだ当事者間で合意・確定していない段階では、<code>businessEvent</code> の代わりに <strong><code>proposedEvent (EventInstruction)</code></strong> を使って提案〜承認のワークフローを回します（<code>event-workflow-func.rosetta:L68-L221</code>）。提案フローは、<strong>(A) <code>proposedEvent</code> を持つステップを新しく作る操作（下表 ④）</strong> と、<strong>(B) <code>proposedEvent</code> を持つステップを <code>previousWorkflowStep</code> として後続へ遷移させる操作（下表 ⑤〜⑦）</strong> の 2 段階に分かれます。確定済みステップとの重要な違いは、<strong>提案中のステップに対しては <code>Correct</code>（提案の修正）は可能だが <code>Cancel</code> は使えず、不成立は <code>rejected = True</code>（却下）で表す</strong>点です。<br />
+        下表では、6-2 の確定系（①〜③）と提案系（④〜⑦）の全 7 パターンを、<code>previousWorkflowStep</code> に渡せる遷移元条件とあわせて一覧化します。
       </p>
 
       <table>
         <thead>
           <tr>
-            <th style="width: 20%;">業務操作</th>
-            <th style="width: 21%;">遷移元の状態</th>
-            <th style="width: 25%;">使用関数（<code>event-workflow-func.rosetta</code>）</th>
+            <th style="width: 19%;">業務操作（区分）</th>
+            <th style="width: 24%;">遷移元（<code>previousWorkflowStep</code>）の許容条件</th>
+            <th style="width: 23%;">使用関数<br />（<code>event-workflow-func.rosetta</code>）</th>
             <th style="width: 34%;">生成される <code>WorkflowStep</code> と主な制約</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td><strong>① 新規確定（<code>New</code>）</strong></td>
-            <td>なし、または確定済み（<code>New</code> / <code>Correct</code>）</td>
+            <td><strong>① 新規確定（<code>New</code>）</strong><br />［確定系］</td>
+            <td>なし、または<strong>確定済み（<code>businessEvent</code> あり、<code>New</code> / <code>Correct</code>）</strong>。<br />※<strong>提案中（<code>proposedEvent</code>）や <code>Cancel</code> 済みは不可</strong>。</td>
             <td><code>Create_WorkflowStep</code><br /><span class="cite-badge">L15-L66</span></td>
-            <td><code>action: New</code> ＋ <code>businessEvent</code>（＋ 継続イベント時は <code>previousWorkflowStep</code>）。</td>
+            <td><code>action: New</code> ＋ <code>businessEvent</code>。継続イベント時は確定済みステップのみ <code>previousWorkflowStep</code> に設定可（<code>condition PreviousBusinessEventExists</code> L29-L31、<code>CancelledPreviousStep</code> L37-L38、<code>NewAction</code> L40-L42）。</td>
           </tr>
           <tr>
-            <td><strong>② 確定記録の訂正（<code>Correct</code>）</strong></td>
-            <td>確定済み（<code>businessEvent</code> あり、<code>New</code> / <code>Correct</code>）</td>
+            <td><strong>② 確定記録の訂正（<code>Correct</code>）</strong><br />［確定系］</td>
+            <td><strong>確定済み（<code>businessEvent</code> あり、<code>New</code> / <code>Correct</code>）</strong>。<br />※提案中・<code>Cancel</code> 済みは不可。</td>
             <td><code>Create_WorkflowStep</code><br /><span class="cite-badge">L15-L66</span></td>
-            <td><code>action: Correct</code> ＋ 訂正後の <code>businessEvent</code> ＋ <code>previousWorkflowStep</code>。</td>
+            <td><code>action: Correct</code> ＋ 訂正後の <code>businessEvent</code> ＋ <code>previousWorkflowStep</code>（<code>PreviousBusinessEventExists</code> L29-L31、<code>ActionEnumChange</code> L33-L35）。</td>
           </tr>
           <tr>
-            <td><strong>③ 確定記録の取消（<code>Cancel</code>）</strong></td>
-            <td>確定済み（<code>businessEvent</code> あり、<code>New</code> / <code>Correct</code>）</td>
+            <td><strong>③ 確定記録の取消（<code>Cancel</code>）</strong><br />［確定系］</td>
+            <td><strong>確定済み（<code>businessEvent</code> あり、<code>New</code> / <code>Correct</code>）</strong>。<br />※提案中・<code>Cancel</code> 済みは不可。</td>
             <td><code>Create_WorkflowStep</code><br /><span class="cite-badge">L15-L66</span></td>
-            <td><code>action: Cancel</code> ＋ <strong><code>businessEvent</code> なし（absent）</strong> ＋ <code>previousWorkflowStep</code>。これ以降の後続遷移は不可。</td>
+            <td><code>action: Cancel</code> ＋ <strong><code>businessEvent</code> なし（absent）</strong> ＋ <code>previousWorkflowStep</code>。これ以降の後続遷移は不可（<code>CancelledPreviousStep</code> L37-L38）。</td>
           </tr>
           <tr>
-            <td><strong>④ 新規提案（<code>Proposed</code>）</strong></td>
-            <td>なし、または確定済み（<code>businessEvent</code> あり）</td>
+            <td><strong>④ 新規提案（<code>Proposed</code>）</strong><br />［提案を作る］</td>
+            <td>なし、または<strong>確定済み（<code>businessEvent</code> あり）</strong>。</td>
             <td><code>Create_ProposedWorkflowStep</code><br /><span class="cite-badge">L146-L193</span></td>
-            <td><code>action: New</code>（<code>condition NewAction</code>, L165-L167）＋ <code>proposedEvent</code>（＋ 任意の <code>approval</code>）。</td>
+            <td><code>action: New</code>（<code>condition NewAction</code>, L165-L167）＋ <strong><code>proposedEvent</code> を持つステップを新規作成</strong>（＋ 任意の <code>approval</code>、継続時は <code>previousWorkflowStep</code>）。</td>
           </tr>
           <tr>
-            <td><strong>⑤ 提案中の訂正（<code>Correct</code>）</strong></td>
-            <td>提案中（<code>proposedEvent</code> あり、<code>New</code> / <code>Correct</code>）</td>
+            <td><strong>⑤ 提案中の訂正（<code>Correct</code>）</strong><br />［提案から遷移］</td>
+            <td><strong>提案中（<code>proposedEvent</code> あり、<code>New</code> / <code>Correct</code>）</strong>。</td>
             <td><code>Create_ProposedWorkflowStep</code><br /><span class="cite-badge">L146-L193</span></td>
-            <td><code>action: Correct</code> のみ許可（<code>condition CorrectAction</code>, L161-L163）＋ 訂正後 <code>proposedEvent</code> ＋ <code>previousWorkflowStep</code>。</td>
+            <td><code>action: Correct</code> のみ許可（<code>condition CorrectAction</code>, L161-L163）＋ 訂正後 <code>proposedEvent</code> ＋ <code>previousWorkflowStep</code>（直前の提案ステップを参照）。</td>
           </tr>
           <tr>
-            <td><strong>⑥ 提案の却下（<code>Rejected</code>）</strong></td>
-            <td>提案中（<code>proposedEvent</code> あり）</td>
+            <td><strong>⑥ 提案の却下（<code>Rejected</code>）</strong><br />［提案から遷移］</td>
+            <td><strong>提案中（<code>proposedEvent</code> あり）</strong>。<br />※なし・確定済みは不可。</td>
             <td><code>Create_RejectedWorkflowStep</code><br /><span class="cite-badge">L195-L221</span></td>
             <td><code>rejected: True</code> ＋ <code>previousWorkflowStep</code>（<code>condition ProposedEventExists</code>, L205-L206）。</td>
           </tr>
           <tr>
-            <td><strong>⑦ 提案の承認・確定（<code>Accepted</code>）</strong></td>
-            <td>提案中（<code>proposedEvent</code> あり、未取消・未却下）</td>
+            <td><strong>⑦ 提案の承認・確定（<code>Accepted</code>）</strong><br />［提案から遷移］</td>
+            <td><strong>提案中（<code>proposedEvent</code> あり、<code>action &lt;&gt; Cancel</code>、<code>rejected &lt;&gt; True</code>）</strong>。<br />※なし・確定済みは不可。</td>
             <td><code>Create_AcceptedWorkflowStep</code> / <code>Create_AcceptedWorkflowStepFromInstruction</code><br /><span class="cite-badge">L68-L144</span></td>
-            <td><code>proposedEvent</code> を実行して得た <code>businessEvent</code> ＋ <code>previousWorkflowStep</code>。直前が <code>action = Cancel</code> または <code>rejected = True</code> の場合は承認不可（L84-L88, L121-L125）。</td>
+            <td><code>proposedEvent</code> を実行して得た <code>businessEvent</code> ＋ <code>previousWorkflowStep</code>（<code>condition ProposedEventExists</code> L81-L82 / L118-L119、<code>CancelledProposedStep</code>・<code>RejectedProposedStep</code> L84-L88 / L121-L125）。</td>
           </tr>
         </tbody>
       </table>
