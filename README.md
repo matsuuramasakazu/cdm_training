@@ -49,7 +49,8 @@
 │   ├── 0012-fx-vanilla-option-ndo-lifecycle.html
 │   ├── 0013-fx-asian-barrier-gap-lifecycle.html
 │   ├── 0014-synthetic-multi-forward-lifecycle.html
-│   └── 0015-legal-agreement-csa-and-collateral.html
+│   ├── 0015-legal-agreement-csa-and-collateral.html
+│   └── 0016-front-booking-context-internal-and-giveup.html
 ├── reference/                # 常時参照用リファレンスHTML
 │   ├── rosetta-reading-guide.html             # Rune DSL (.rosetta) 読解チートシート
 │   ├── glossary.html                          # 為替デリバティブ・CDM 対照用語集（検索フィルタ付き）
@@ -91,7 +92,7 @@
 | **Phase 4** | [`lessons/0013-fx-asian-barrier-gap-lifecycle.html`](./lessons/0013-fx-asian-barrier-gap-lifecycle.html) | 為替オプション② アジアン・バリア・ギャップのライフサイクル（複数回観測 Reset・Knock-out / Knock-in 遷移・ギャップ K2 判定と K1 行使） | 公開中 |
 | **Phase 4** | [`lessons/0014-synthetic-multi-forward-lifecycle.html`](./lessons/0014-synthetic-multi-forward-lifecycle.html) | シンセティック・マルチフォワードのライフサイクル（3設計パターンの期日別行使・対向レッグ消滅・残高管理の比較） | 公開中 |
 | **Phase 5** | [`lessons/0015-legal-agreement-csa-and-collateral.html`](./lessons/0015-legal-agreement-csa-and-collateral.html) | ISDA Master Agreement / CSA（`LegalAgreement`）・適格担保（`EligibleCollateralCriteria`）・担保プロセス（`Collateral` / `MarginCall*`） | 公開中 |
-| **Phase 6** | `lessons/0016-front-booking-context-internal-and-giveup.html` | フロント Booking コンテキスト（`BusinessUnit` / `NaturalPerson` / `Account` / Book 設計）・内部取引（Back-to-Back / ブック移管）・FX PB Give-up | 作成予定 |
+| **Phase 6** | [`lessons/0016-front-booking-context-internal-and-giveup.html`](./lessons/0016-front-booking-context-internal-and-giveup.html) | フロント Booking コンテキスト（`BusinessUnit` / `NaturalPerson` / `Account` / Book 設計）・内部取引（Back-to-Back / ブック移管）・FX PB Give-up | 公開中 |
 | **Phase 6** | `lessons/0017-fees-settlement-netting-and-pretrade-workflow.html` | 付帯手数料（`FeeTypeEnum` / `CashPrice`）・決済ネッティング（`Netted` / PvP）・約定前後ワークフロー（`CreditLimitInformation` / `WorkflowStatusEnum` / `Reallocation` / 訂正 vs 条件変更） | 作成予定 |
 | **Phase 6** | `lessons/0018-portfolio-position-valuation-and-compression.html` | ポートフォリオ・ポジション集約（`PortfolioState` / `CounterpartyPosition`）・日次時価評価（`Valuation` / `valuationHistory`）・コンプレッション（`Qualify_Compression` / `PortfolioRebalancing`） | 作成予定 |
 | **Phase 6** | `lessons/0019-termination-provisions-and-fx-extension-boundaries.html` | 契約内蔵の終了/延長条項（`TerminationProvision`）と FX 実務商品（Window Forward / FX Digital / TARF 等）の CDM 拡張境界設計 | 作成予定 |

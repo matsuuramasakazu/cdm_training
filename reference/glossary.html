@@ -369,6 +369,30 @@
           <td><code>Create_ExposureFromTrades</code> で複数 FX 取引を <code>PortfolioState</code> へ集約し、<code>MarginCallExposure</code>（<code>RegIM</code> 時は <code>overallExposure = simmIMExposure + scheduleGridIMExposure</code>）と <code>DeliveryAmount</code>（切上げ <code>Up</code>）/ <code>ReturnAmount</code>（切下げ <code>Down</code>）を経て、<code>MarginCallIssuance</code>（<code>regIMRole</code> は <code>RegIM</code> 限定、<code>ExpectedCall</code> 時は <code>visibilityIndicator</code> 必須）と <code>MarginCallResponse</code>（<code>AgreeinFull</code> / <code>PartiallyAgree</code> / <code>Dispute</code>）を往復させる。規制標準表 IM では <code>margin-schedule-func.rosetta</code> が FX 一律 <code>6.0%</code> 掛目と <code>0.4 &times; GIM + 0.6 &times; GIM &times; NGR</code> を計算する。</td>
           <td><span class="cite-badge">event-common-type.rosetta:L689-L731, L757-L779</span><br /><span class="cite-badge">event-common-enum.rosetta:L80-L110</span><br /><span class="cite-badge">event-common-func.rosetta:L2321-L2342</span><br /><span class="cite-badge">legaldocumentation-csa-func.rosetta:L71-L257</span><br /><span class="cite-badge">margin-schedule-func.rosetta:L13-L116, L581-L650, L758-L799</span></td>
         </tr>
+        <tr>
+          <td><strong>組織単位・トレーディングブックとフロント帰属</strong><br />Business Unit &amp; Trading Book Mapping</td>
+          <td><code>BusinessUnit</code><br /><code>Party -&gt; businessUnit</code><br /><code>PartyCustomisedWorkflow</code></td>
+          <td>CDM には <code>Trade -&gt; book</code> のような専用属性が存在しないため、デスクやトレーディングブック（Book）の帰属は <code>Party -&gt; businessUnit (0..*)</code>（必須 <code>name</code> ＋ <code>identifier</code>）を主軸として表現し、<code>TradeState</code> 単体で永続保持する。勘定単位が一致する場合は <code>Account</code>（<code>AccountTypeEnum -&gt; House</code>）を併用し、イベント処理時のみの非標準社内項目は <code>WorkflowStep -&gt; workflowState -&gt; partyCustomisedWorkflow</code> に置く。</td>
+          <td><span class="cite-badge">base-staticdata-party-type.rosetta:L90-L95, L143</span><br /><span class="cite-badge">event-workflow-type.rosetta:L24-L27, L92-L97, L121-L128</span></td>
+        </tr>
+        <tr>
+          <td><strong>自然人・約定担当者・役割</strong><br />Natural Person &amp; Natural Person Role</td>
+          <td><code>NaturalPerson</code> / <code>PersonIdentifier</code><br /><code>NaturalPersonRole</code><br /><code>NaturalPersonRoleEnum</code></td>
+          <td><code>Party -&gt; person (0..*)</code> でトレーダー・セールス等の個人情報を定義し、<code>personRole (0..*)</code> から <code>personReference [metadata reference]</code> で役割を紐づける。<code>NaturalPerson</code> は <code>condition NameOrIdChoice</code>（<code>firstName</code> と <code>surname</code> の両方、または <code>personId</code> が必須）と <code>condition NaturalPersonChoice</code>（<code>middleName</code> と <code>initial</code> は排他）を持つ。<code>NaturalPersonRoleEnum</code> は 7 値（<code>Trader</code>・<code>Broker</code> 等）で Sales 専用値はない。</td>
+          <td><span class="cite-badge">base-staticdata-party-type.rosetta:L110-L135, L161-L167</span><br /><span class="cite-badge">base-staticdata-party-enum.rosetta:L31-L50</span></td>
+        </tr>
+        <tr>
+          <td><strong>口座と 3 箇所の配置責務</strong><br />Account (House / Client / AggregateClient)</td>
+          <td><code>Account</code> / <code>AccountTypeEnum</code><br /><code>servicingParty</code> / <code>accountBeneficiary</code><br /><code>WorkflowStep -&gt; account</code></td>
+          <td>口座番号（<code>accountNumber</code>）・口座区分（<code>House</code> / <code>Client</code> / <code>AggregateClient</code>）・管理機関（<code>servicingParty</code>）・実質受益者（<code>accountBeneficiary</code>）を表す型。<code>Party -&gt; account</code> は最大 1 件（<code>0..1</code>、なお FpML <code>MapParty</code> では未マッピング）であるため、イベント単位の複数口座は <code>WorkflowStep -&gt; account (0..*)</code>、決済実行口座は <code>PartyReferencePayerReceiver</code> の <code>payerAccountReference</code> / <code>receiverAccountReference</code> に配置する。</td>
+          <td><span class="cite-badge">base-staticdata-party-type.rosetta:L38-L46, L65-L79, L146</span><br /><span class="cite-badge">base-staticdata-party-enum.rosetta:L26-L29</span><br /><span class="cite-badge">event-workflow-type.rosetta:L54</span><br /><span class="cite-badge">ingest-fpml-confirmation-party-func.rosetta:L402</span></td>
+        </tr>
+        <tr>
+          <td><strong>記帳主体・プライムブローカー・Give-up・内部取引連結</strong><br />BookingParty, PrimeBroker, Beneficiary &amp; Give-up / Back-to-Back</td>
+          <td><code>PartyRole</code> / <code>PartyRoleEnum</code><br /><code>BookingParty</code> / <code>PrimeBroker</code> / <code>Beneficiary</code><br /><code>IdentifiedList</code> / <code>packageReference</code></td>
+          <td><code>BookingParty</code> は非報告ワークフロー（Sales–Trading 内部取引等）での自社側明示に用い、Back-to-Back の 2 取引は <code>ExecutionDetails -&gt; packageReference</code>（<code>IdentifiedList</code>：<code>componentId (2..*)</code> に自取引 ID を含むこと：<code>condition PackageTrade</code>）で結ぶ。FX PB Give-up では <code>PrimeBroker</code>（CCP を使わず 2 者間に割り込む信用仲介機関）と <code>Beneficiary</code>（実質受益ファンド）を用い、Street Side と Client Side の 2 本で構成するが、現行 <code>event-qualification-func.rosetta</code> に <code>Qualify_GiveUp</code> は存在しない。</td>
+          <td><span class="cite-badge">base-staticdata-party-type.rosetta:L169-L175</span><br /><span class="cite-badge">base-staticdata-party-enum.rosetta:L62-L118</span><br /><span class="cite-badge">base-staticdata-identifier-type.rosetta:L28-L33</span><br /><span class="cite-badge">event-common-type.rosetta:L315-L317, L492-L501</span></td>
+        </tr>
       </tbody>
     </table>
 

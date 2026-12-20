@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lesson 0016: フロント Booking コンテキスト・内部取引・Give-up</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="./index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="./index.html">カリキュラム一覧</a>
+        <a href="./0015-legal-agreement-csa-and-collateral.html">&larr; 前のレッスン (Lesson 0015)</a>
+        <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Phase 6 · Lesson 0016 · Front Booking Context, Internal Trades &amp; FX PB Give-up</div>
+      <h1>フロント Booking コンテキスト・内部取引・Give-up（<code>BusinessUnit</code> / <code>NaturalPerson</code> / <code>Account</code> / <code>BookingParty</code> / <code>PrimeBroker</code>）</h1>
+      <p class="lesson-subtitle">
+        Phase 6 では、これまでの取引商品・ライフサイクル・法的契約の知識を土台に、銀行・ブローカーのフロント Booking システム実務で不可欠となる周辺領域を扱います。最初の Lesson 0016 では、<strong>① 組織・ブック・担当者・口座・当事者ロールの帰属設計</strong>（<code>BusinessUnit</code>・<code>NaturalPerson</code> / <code>NaturalPersonRole</code>・<code>Account</code>・<code>PartyRole</code>）、<strong>② Sales–Trading 間の内部取引（Back-to-Back）とブック移管（Book Transfer）</strong>、および <strong>③ FX プライム・ブローカレッジ（Give-up）</strong> の表現方法と一次ソース上の制約・Qualification 境界を整理します。
+      </p>
+    </header>
+
+    <div class="callout callout-mission">
+      <div class="callout-title">🎯 このレッスンの到達ゴール（Missionへの接続）</div>
+      <p style="margin-bottom: 0;">
+        ① <code>Party</code> 配下の <code>BusinessUnit</code>・<code>NaturalPerson</code> / <code>NaturalPersonRole</code>・<code>Account</code> および <code>Trade -&gt; partyRole</code>・<code>WorkflowStep -&gt; account</code> の多重度と制約を読み解き、② CDM に専用型が存在しない「トレーディングブック（Book）」の推奨マッピング設計と Sales–Trading Back-to-Back・ブック移管（別法人 vs 同一法人）の設計境界を判断でき、③ FX プライム・ブローカレッジ（Give-up）の 2 取引構成と <code>PrimeBroker</code> / <code>Beneficiary</code>・Qualification 境界を一次ソースに基づいてレビューできるようになります。
+      </p>
+    </div>
+
+    <!-- Section 1: Overview & Interactive Explorer -->
+    <section>
+      <h2>1. フロント Booking コンテキストの全体像</h2>
+      <p>
+        Lesson 0002 では、<code>Trade</code> が法人実体（<code>Party</code>・LEI）と抽象ロール（<code>Counterparty</code>：<code>Party1</code> / <code>Party2</code>）を分離する仕組みを学びました。しかし、実際の銀行のフロント Booking システム（約定起票・ポジション管理システム）では、「どの法人（LEI）と約定したか」だけでは業務が回りません。損益（P&amp;L）・リスク・与信・規制報告を運用するためには、さらに次の 3 つの実務要件をデータモデル上で表現する必要があります。
+      </p>
+      <ul>
+        <li><strong>① 帰属・体制の記録（Booking Context）</strong>：社内のどのデスク・トレーディングブック（Book）に起票されたか、どのセールス／トレーダー（自然人）が約定を執行したか、どの社内勘定・顧客口座（Account）に紐づくか、どの第三者（ブローカー・取引所・プライムブローカー）が関与したか。</li>
+        <li><strong>② 社内リスク移転と再配分（Internal Trades &amp; Book Transfer）</strong>：対顧客取引を受けた Sales Desk から市場リスクを引き受ける Trading Desk への Back-to-Back 内部取引、および既存取引のブック移管（別法人への移管 vs 同一法人内のデスク間移管）。</li>
+        <li><strong>③ 信用仲介ワークフロー（FX Prime Brokerage / Give-up）</strong>：ヘッジファンドが執行銀行（Executing Broker: EB）と競争レートで約定しつつ、法的契約と信用リスクをプライムブローカー（Prime Broker: PB）へ集約する 2 本の双務契約構成。</li>
+      </ul>
+
+      <div class="callout">
+        <div class="callout-title">共通ケース：Global Bank A（Sales / Trading）&times; Hedge Fund X &times; Executing Broker B &times; Prime Broker P</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>フロント体制（Global Bank A）</strong>：法人 LEI <code>549300BANKA000000001</code> 配下に、<code>FX-SALES-TYO</code>（Sales Book）と <code>FX-FWD-RISK-TYO</code>（Trading Book）の 2 つの組織単位があり、担当者（トレーダー T. Sato、社員 ID <code>EMP-1042</code>）とハウス勘定口座 <code>ACC-HOUSE-FX01</code> が紐づく。</li>
+          <li><strong>ケース A（Sales–Trading Back-to-Back）</strong>：顧客 Corp C との 3M USD/JPY FX Forward（元本 <code>10,000,000 USD</code>、顧客レート <code>150.25</code>）を Sales Book で起票し、同時に Trading Book との内部カバー取引（市場レート <code>150.10</code>、Sales Margin <code>0.15 JPY</code>）をパッケージ連結する。</li>
+          <li><strong>ケース B（FX PB Give-up）</strong>：Hedge Fund X が Executing Broker B と USD/JPY FX Forward（元本 <code>20,000,000 USD</code>、レート <code>150.12</code>）を執行し、Prime Broker P へ Give-up して「EB B &harr; PB P（Street Side）」と「PB P &harr; Fund X（Client Side）」の 2 契約を成立させる。</li>
+        </ul>
+      </div>
+
+      <h3>1-1. トップダウン型階層＆一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の 5 つの階層をクリックし、右側のタブで <code>.rosetta</code> 一次ソース定義とフロント実務マッピングの要点を確認してください。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="l1-wf">
+            <span class="node-level">Layer 1 · Event Envelope</span>
+            <span class="node-name">WorkflowStep / WorkflowState</span>
+            <span class="node-ja">イベント口座群と非標準社内属性</span>
+          </button>
+          <div class="tree-arrow">&darr; businessEvent -&gt; after -&gt; trade</div>
+
+          <button class="tree-node-btn" data-node="l2-trade">
+            <span class="node-level">Layer 2 · Trade &amp; Roles</span>
+            <span class="node-name">Trade / PartyRole / ExecutionDetails</span>
+            <span class="node-ja">当事者役割・執行場所・パッケージ連携</span>
+          </button>
+          <div class="tree-arrow">&darr; party (0..*) 配下の帰属構造</div>
+
+          <button class="tree-node-btn" data-node="l3-party">
+            <span class="node-level">Layer 3 · Booking Context</span>
+            <span class="node-name">Party / BusinessUnit / NaturalPerson / Account</span>
+            <span class="node-ja">組織・ブック・担当者・口座の帰属</span>
+          </button>
+          <div class="tree-arrow">&darr; 内部取引・移管・Give-up の状態遷移</div>
+
+          <button class="tree-node-btn" data-node="l4-events">
+            <span class="node-level">Layer 4 · Lifecycle Operations</span>
+            <span class="node-name">SplitInstruction / PartyChangeInstruction</span>
+            <span class="node-ja">分割・当事者差替と Back-to-Back 連結</span>
+          </button>
+          <div class="tree-arrow">&darr; 関数実装と Qualification の境界</div>
+
+          <button class="tree-node-btn" data-node="l5-func">
+            <span class="node-level">Layer 5 · Functions &amp; Boundaries</span>
+            <span class="node-name">Create_PartyChange / Create_TermsChange / Qualify_*</span>
+            <span class="node-ja">変更可能範囲と Give-up 判定の境界</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">フロント実務マッピングの要点</button>
+          </div>
+
+          <!-- Node 1 -->
+          <div class="node-detail-card" data-node-content="l1-wf" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-workflow-type.rosetta (L24-L27, L53-L56, L92-L97, L121-L128)</span>
+              </div>
+              <pre><code><span class="cm">// WorkflowStep の抜粋 (event-workflow-type.rosetta:L53-L56)</span>
+    party <span class="ty">Party</span> (0..*)
+    account <span class="ty">Account</span> (0..*)
+    creditLimitInformation <span class="ty">CreditLimitInformation</span> (0..1)
+    workflowState <span class="ty">WorkflowState</span> (0..1)
+
+<span class="kw">type</span> <span class="ty">WorkflowState</span>:
+    workflowStatus <span class="ty">WorkflowStatusEnum</span> (1..1)
+    comment <span class="ty">string</span> (0..1)
+    partyCustomisedWorkflow <span class="ty">PartyCustomisedWorkflow</span> (0..*)
+    warehouseIdentity <span class="ty">WarehouseIdentityEnum</span> (0..1)
+
+<span class="kw">type</span> <span class="ty">PartyCustomisedWorkflow</span>:
+    partyReference <span class="ty">Party</span> (0..1) <span class="mt">[metadata reference]</span>
+    partyName <span class="ty">string</span> (0..1)
+    customisedWorkflow <span class="ty">CustomisedWorkflow</span> (1..*)
+    <span class="kw">condition</span> PartyCustomisedWorkflowChoice:
+        <span class="kw">required choice</span> partyName, partyReference
+
+<span class="kw">type</span> <span class="ty">CustomisedWorkflow</span>:
+    itemName <span class="ty">string</span> (1..1)
+    itemValue <span class="ty">string</span> (1..1)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>WorkflowStep</code> はイベント封筒として、複数の口座を束ねる <code>account (0..*)</code> と、外部プラットフォームや自社固有の非標準ワークフロー項目を保持する <code>workflowState -&gt; partyCustomisedWorkflow</code> を持ちます。
+              </p>
+              <ul>
+                <li><strong>複数口座の保持場所</strong>：<code>Party -&gt; account</code> は最大 1 件（<code>0..1</code>）に制限されているため、1 イベント内で複数口座（例：多通貨決済口座や複数ブック勘定）を列挙したい場合は <code>WorkflowStep -&gt; account (0..*)</code> を使用します。</li>
+                <li><strong><code>TradeState</code> との境界</strong>：<code>partyCustomisedWorkflow</code> は <code>WorkflowStep</code> 側に属するため、取引最新状態（<code>TradeState</code>）単体には含まれません。取引の永続属性には <code>Party -&gt; businessUnit</code> 等を使うのが基本です。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 2 -->
+          <div class="node-detail-card" data-node-content="l2-trade" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L295-L317, L492-L501), base-staticdata-party-type.rosetta (L169-L175)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">Trade</span> <span class="kw">extends</span> <span class="ty">TradableProduct</span>:
+    tradeIdentifier <span class="ty">TradeIdentifier</span> (1..*)
+    tradeDate <span class="ty">date</span> (1..1)
+    party <span class="ty">Party</span> (0..*)
+    partyRole <span class="ty">PartyRole</span> (0..*)
+    executionDetails <span class="ty">ExecutionDetails</span> (0..1)
+    ...
+    <span class="kw">condition</span> PackageTrade:
+        <span class="kw">if</span> executionDetails -&gt; packageReference <span class="kw">exists</span>
+        <span class="kw">then</span> executionDetails -&gt; packageReference -&gt; componentId -&gt; assignedIdentifier
+            <span class="kw">contains</span> tradeIdentifier -&gt; assignedIdentifier
+
+<span class="kw">type</span> <span class="ty">PartyRole</span>:
+    partyReference <span class="ty">Party</span> (1..1) <span class="mt">[metadata reference]</span>
+    role <span class="ty">PartyRoleEnum</span> (1..1)
+    ownershipPartyReference <span class="ty">Party</span> (0..1) <span class="mt">[metadata reference]</span>
+
+<span class="kw">type</span> <span class="ty">ExecutionDetails</span>:
+    executionType <span class="ty">ExecutionTypeEnum</span> (1..1)
+    executionVenue <span class="ty">LegalEntity</span> (0..1)
+    packageReference <span class="ty">IdentifiedList</span> (0..1)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>Trade</code> 層では、契約の 2 当事者（<code>counterparty</code>）に加えて、<code>partyRole</code> で <code>BookingParty</code>・<code>ExecutingBroker</code>・<code>PrimeBroker</code>・<code>Beneficiary</code> 等の実務ロールを付与し、<code>executionDetails -&gt; packageReference</code> で関連取引群を紐づけます。
+              </p>
+              <ul>
+                <li><strong><code>ownershipPartyReference</code> の意味</strong>：複数社が取引データを共有する場面で「このロール割り当てを誰の視点で宣言したか」を識別します（FpML の <code>partyTradeInformation -&gt; partyReference</code> から変換）。</li>
+                <li><strong><code>condition PackageTrade</code></strong>：Back-to-Back 内部取引や Give-up の 2 本を <code>packageReference</code> で結ぶ場合、各 <code>Trade</code> 自身の <code>tradeIdentifier -&gt; assignedIdentifier</code> が <code>componentId</code> に含まれていることが必須です。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 3 -->
+          <div class="node-detail-card" data-node-content="l3-party" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>base-staticdata-party-type.rosetta (L65-L79, L90-L95, L110-L147)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">Party</span>:
+    <span class="mt">[metadata key]</span>
+    partyId <span class="ty">PartyIdentifier</span> (1..*)
+    name <span class="ty">string</span> (0..1) <span class="mt">[metadata scheme]</span>
+    businessUnit <span class="ty">BusinessUnit</span> (0..*)
+    person <span class="ty">NaturalPerson</span> (0..*)
+    personRole <span class="ty">NaturalPersonRole</span> (0..*)
+    account <span class="ty">Account</span> (0..1)
+    contactInformation <span class="ty">ContactInformation</span> (0..1)
+
+<span class="kw">type</span> <span class="ty">BusinessUnit</span>:
+    <span class="mt">[metadata key]</span>
+    name <span class="ty">string</span> (1..1)
+    identifier <span class="ty">Identifier</span> (0..1)
+    contactInformation <span class="ty">ContactInformation</span> (0..1)
+
+<span class="kw">type</span> <span class="ty">NaturalPerson</span>:
+    <span class="mt">[metadata key]</span>
+    personId <span class="ty">PersonIdentifier</span> (0..*) <span class="mt">[metadata scheme]</span>
+    firstName <span class="ty">string</span> (0..1)
+    middleName <span class="ty">string</span> (0..*)
+    initial <span class="ty">string</span> (0..*)
+    surname <span class="ty">string</span> (0..1)
+    ...
+    <span class="kw">condition</span> NameOrIdChoice:
+        (firstName <span class="kw">exists and</span> surname <span class="kw">exists</span>) <span class="kw">or</span> personId <span class="kw">exists</span>
+    <span class="kw">condition</span> NaturalPersonChoice:
+        <span class="kw">optional choice</span> middleName, initial
+
+<span class="kw">type</span> <span class="ty">NaturalPersonRole</span>:
+    personReference <span class="ty">NaturalPerson</span> (1..1) <span class="mt">[metadata reference]</span>
+    role <span class="ty">NaturalPersonRoleEnum</span> (0..*) <span class="mt">[metadata scheme]</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                フロント Booking コンテキストの中心は <code>Party</code> 配下の 4 属性（<code>businessUnit</code>・<code>person</code>・<code>personRole</code>・<code>account</code>）です。
+              </p>
+              <ul>
+                <li><strong>組織・ブック（<code>businessUnit (0..*)</code>）</strong>：名称（<code>name</code>）と識別子（<code>identifier</code>）を持ち、トレーディングデスクや Book の表現に最も適しています。</li>
+                <li><strong>担当者（<code>person</code> + <code>personRole</code>）</strong>：<code>NaturalPerson</code> 自体は個人属性（氏名・社員番号等）のみを持ち、<code>Trader</code> / <code>Broker</code> 等の役割は <code>NaturalPersonRole</code> から <code>[metadata reference]</code> で別管理します。</li>
+                <li><strong>口座（<code>account (0..1)</code>）</strong>：契約当事者あたり最大 1 口座の設計です。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 4 -->
+          <div class="node-detail-card" data-node-content="l4-events" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L188-L196), base-staticdata-identifier-type.rosetta (L28-L33)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">SplitInstruction</span>:
+    breakdown <span class="ty">PrimitiveInstruction</span> (1..*)
+
+<span class="kw">type</span> <span class="ty">PartyChangeInstruction</span>:
+    counterparty <span class="ty">Counterparty</span> (1..1)
+    ancillaryParty <span class="ty">AncillaryParty</span> (0..1)
+    partyRole <span class="ty">PartyRole</span> (0..1)
+    tradeId <span class="ty">TradeIdentifier</span> (1..*)
+
+<span class="kw">type</span> <span class="ty">IdentifiedList</span>:
+    <span class="mt">[metadata key]</span>
+    listId <span class="ty">Identifier</span> (1..1)
+    componentId <span class="ty">Identifier</span> (2..*)
+    price <span class="ty">Price</span> (0..1)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                フロントの複合取引・移転系イベントは、<code>SplitInstruction</code>・<code>PartyChangeInstruction</code>・<code>IdentifiedList</code> の組み合わせで構成します。
+              </p>
+              <ul>
+                <li><strong>Back-to-Back 内部取引</strong>：2 本の <code>ExecutionInstruction</code> を起票し、<code>IdentifiedList</code>（<code>componentId</code> が 2 件以上必須）で対外取引と内部取引を相互参照させます。</li>
+                <li><strong>別法人ブック移管・2 段階 Give-up</strong>：元取引を <code>SplitInstruction</code> で分岐させ、元取引側を <code>QuantityChange(0)</code> で閉鎖、新取引側へ <code>PartyChangeInstruction</code>（新 <code>counterparty</code>・<code>partyRole</code>・必須の新 <code>tradeId</code>）を適用します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 5 -->
+          <div class="node-detail-card" data-node-content="l5-func" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-func.rosetta (L933-L957, L1021-L1047), event-qualification-func.rosetta (L116-L137, L295-L312)</span>
+              </div>
+              <pre><code><span class="cm">// Create_PartyChange の要部 (event-common-func.rosetta:L933-L957)</span>
+    <span class="kw">set</span> newTrade -&gt; trade -&gt; counterparty: [counterparty1, counterparty2]
+    <span class="kw">set</span> newTrade -&gt; trade -&gt; party: ReplaceParty(originalTrade -&gt; trade -&gt; party, partyToRemove, counterparty -&gt; partyReference)
+    <span class="kw">set</span> newTrade -&gt; trade -&gt; tradeIdentifier: tradeId
+    <span class="kw">add</span> newTrade -&gt; trade -&gt; partyRole: partyRole
+    <span class="kw">set</span> newTrade -&gt; trade -&gt; contractDetails -&gt; documentation:
+        originalTrade -&gt; trade -&gt; contractDetails -&gt; documentation
+            <span class="kw">extract</span> Create_AgreementPartyChange(counterparty, partyRole, item)
+    <span class="kw">set</span> newTrade -&gt; transferHistory: EmptyTransferHistory()
+
+<span class="cm">// Create_TermsChange の更新対象 (event-common-func.rosetta:L1040-L1046)</span>
+    <span class="kw">set</span> tradeState -&gt; trade -&gt; product: newProduct
+    <span class="kw">set</span> tradeState -&gt; trade -&gt; ancillaryParty: newAncillaryParty
+    <span class="kw">set</span> tradeState -&gt; trade -&gt; adjustment: newAdjustment
+    <span class="cm">// ※ party / businessUnit / account / partyRole は変更対象外</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                一次ソースの関数実装には、フロント実務の設計判断に直結する 2 つの明確な境界があります。
+              </p>
+              <ul>
+                <li><strong>同一法人内ブック移管の境界</strong>：<code>Create_TermsChange</code> は <code>party</code>（配下の <code>businessUnit</code> / <code>account</code>）を変更できません。対外取引を壊さず社内ブックを移すには、内部取引の張替え等で設計します。</li>
+                <li><strong>Give-up の Qualification 境界</strong>：<code>event-qualification-func.rosetta</code> には <code>Qualify_GiveUp</code> が存在せず、<code>Qualify_ClearedTrade</code> は <code>ClearingOrganization</code> 必須、<code>Qualify_Novation</code> は <code>openTradeStates count = 1</code> 必須であるため、1 本 &rarr; 2 本の PB Give-up はいずれにも分類されません。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Front Booking Context & Book Mapping -->
+    <section>
+      <h2>2. 組織・担当者・口座・ロールの正規マッピングと Book 設計</h2>
+      <p>
+        フロント Booking システムの取引ヘッダ項目（デスク・ブック・トレーダー・セールス・口座・ブローカー・PB）を CDM のどこに配置するかを、一次ソースの型定義と制約から順に確認します。
+      </p>
+
+      <h3>2-1. <code>Party</code> 配下の 4 要素（<code>BusinessUnit</code>・<code>NaturalPerson</code>・<code>NaturalPersonRole</code>・<code>Account</code>）</h3>
+      <p>
+        <code>Party</code> 型（<code>base-staticdata-party-type.rosetta:L137-L147</code>）は法人コード（<code>partyId</code>：LEI / BIC / MIC）だけでなく、その法人に属する組織単位・自然人・口座を内包します。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 22%;">型名（<code>Party</code> 配下属性）</th>
+            <th style="width: 26%;">主要属性と多重度</th>
+            <th style="width: 26%;">制約（<code>condition</code>）と列挙型</th>
+            <th style="width: 26%;">フロント実務でのマッピング指針</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong><code>BusinessUnit</code></strong><br /><code>party -&gt; businessUnit (0..*)</code><br /><span class="cite-badge">base-staticdata-party-type.rosetta:L90-L95</span></td>
+            <td><code>[metadata key]</code><br /><code>name string (1..1)</code><br /><code>identifier Identifier (0..1)</code><br /><code>contactInformation (0..1)</code></td>
+            <td><code>name</code> が必須。<code>identifier</code> を使う場合、<code>Identifier -&gt; condition IssuerChoice</code>（<code>base-staticdata-identifier-type.rosetta:L25-L26</code>）により <code>issuer</code> または <code>issuerReference</code> が必須。</td>
+            <td>トレーディングデスク、セールスデスク、トレーディングブック（Book）の帰属単位。<code>Party</code> の定義コメント（<code>base-staticdata-party-type.rosetta:L143</code>）でも <code>e.g. trading desks</code> と明記されている。</td>
+          </tr>
+          <tr>
+            <td><strong><code>NaturalPerson</code></strong><br /><code>party -&gt; person (0..*)</code><br /><span class="cite-badge">base-staticdata-party-type.rosetta:L110-L128</span></td>
+            <td><code>[metadata key]</code><br /><code>personId PersonIdentifier (0..*)</code><br /><code>firstName (0..1)</code> / <code>surname (0..1)</code><br /><code>middleName (0..*)</code> / <code>initial (0..*)</code><br /><code>dateOfBirth (0..1)</code></td>
+            <td>① <code>condition NameOrIdChoice</code>（<code>L124-L125</code>）：<code>(firstName exists and surname exists) or personId exists</code>。<br />② <code>condition NaturalPersonChoice</code>（<code>L127-L128</code>）：<code>optional choice middleName, initial</code>（併記不可）。<br /><code>PersonIdentifierTypeEnum</code>（<code>base-staticdata-party-enum.rosetta:L40-L50</code>）：<code>EMPL</code>・<code>NIDN</code>・<code>NPID</code> 等 10 種。</td>
+            <td>約定担当者（トレーダー・セールス・投資判断者）の個人マスタ。MiFID II 等の規制報告（社員 ID <code>EMPL</code> や国民 ID <code>NIDN</code>）にも対応。<code>firstName</code> のみ・<code>surname</code> のみの片方登録は <code>personId</code> がないと違反となる。</td>
+          </tr>
+          <tr>
+            <td><strong><code>NaturalPersonRole</code></strong><br /><code>party -&gt; personRole (0..*)</code><br /><span class="cite-badge">base-staticdata-party-type.rosetta:L130-L135</span></td>
+            <td><code>personReference NaturalPerson (1..1) [metadata reference]</code><br /><code>role NaturalPersonRoleEnum (0..*) [metadata scheme]</code></td>
+            <td><code>NaturalPersonRoleEnum</code>（<code>base-staticdata-party-enum.rosetta:L31-L38</code>）は 7 値：<code>Broker</code>, <code>Buyer</code>, <code>DecisionMaker</code>, <code>ExecutionWithinFirm</code>, <code>InvestmentDecisionMaker</code>, <code>Seller</code>, <code>Trader</code>。</td>
+            <td>個人と取引上の役割を紐づける。<strong>「セールス（Sales）」専用の列挙値は存在しない</strong>ため、顧客取次担当は <code>Broker</code>（<code>base-staticdata-party-enum.rosetta:L32</code>：顧客と約定を仲介した個人）を用い、必要に応じて <code>BusinessUnit</code> 側の Sales Desk 情報や <code>role</code> の <code>[metadata scheme]</code> で補完する。</td>
+          </tr>
+          <tr>
+            <td><strong><code>Account</code></strong><br /><code>party -&gt; account (0..1)</code><br /><span class="cite-badge">base-staticdata-party-type.rosetta:L65-L79</span></td>
+            <td><code>[metadata key]</code><br /><code>accountNumber string (1..1)</code><br /><code>accountName (0..1)</code><br /><code>accountType AccountTypeEnum (0..1)</code><br /><code>partyReference (0..1)</code><br /><code>accountBeneficiary (0..1)</code><br /><code>servicingParty (0..1)</code></td>
+            <td><code>AccountTypeEnum</code>（<code>base-staticdata-party-enum.rosetta:L26-L29</code>）：<code>House</code>（自社自己勘定）・<code>Client</code>（顧客勘定）・<code>AggregateClient</code>（MiFIR 合算顧客勘定）。</td>
+            <td>ポジション勘定・顧客口座・PB 口座・決済口座。<code>servicingParty</code> は「その口座を帳簿上に保有・管理する法人」（PB やカストディアン等）、<code>accountBeneficiary</code> は実質受益者（ヘッジファンド等）を指す。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">一次ソースで確認しておくべき 2 つの注意点（<code>Account</code> の配置 3 箇所と FpML インジェスト）</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>① <code>Account</code> が置かれる 3 箇所の責務分離</strong>：CDM では口座を① <code>Party -&gt; account (0..1)</code>（契約当事者に紐づく単一の代表口座、<code>base-staticdata-party-type.rosetta:L146</code>）、② <code>WorkflowStep -&gt; account (0..*)</code>（イベント単位の複数口座定義、<code>event-workflow-type.rosetta:L54</code>）、③ <code>TransferBase -&gt; payerReceiver</code>（<code>PartyReferencePayerReceiver</code>）配下の <code>payerAccountReference</code> / <code>receiverAccountReference</code>（決済キャッシュフローの実行口座参照、<code>base-staticdata-party-type.rosetta:L41-L45</code>）の 3 箇所で使い分けます。</li>
+          <li><strong>② FpML インジェストにおける <code>Party -&gt; account</code> の未実装</strong>：公式 FpML 変換関数 <code>MapParty</code>（<code>ingest-fpml-confirmation-party-func.rosetta:L384-L409</code>）では、<code>businessUnit</code>・<code>person</code>・<code>personRole</code> は変換実装されていますが、<code>L402</code> で <code>account: empty, // MapAccount(empty)</code> となっており、FpML の口座情報は自動変換されません。フロント系インジェストを設計する際は独自に口座マッピングを補完する必要があります。</li>
+        </ul>
+      </div>
+
+      <h3>2-2. <code>Counterparty</code>・<code>AncillaryParty</code>・<code>PartyRole</code> の 3 層とフロント主要ロール</h3>
+      <p>
+        取引に関与する組織の役割は、CDM の 3 箇所に分かれて配置されます。混同を避けるため、どの層から参照されるか（責務境界）で整理します。
+      </p>
+      <ul>
+        <li><strong>① <code>TradableProduct -&gt; counterparty (2..2)</code></strong>（<code>product-template-type.rosetta:L325</code>）：契約の 2 大主当事者（<code>Party1</code> / <code>Party2</code>）。<code>EconomicTerms</code> 内の <code>PayerReceiver</code>・<code>BuyerSeller</code> から参照される。</li>
+        <li><strong>② <code>TradableProduct -&gt; ancillaryParty (0..*)</code></strong>（<code>L326</code>）：<code>EconomicTerms</code> 内の条項（計算代理人 <code>CalculationAgentIndependent</code>、手動行使通知先 <code>ExerciseNoticeReceiverPartyManual</code> 等）から <code>AncillaryRoleEnum</code> で参照される付随当事者（<code>base-staticdata-party-enum.rosetta:L135-L147</code>）。</li>
+        <li><strong>③ <code>Trade -&gt; partyRole (0..*)</code></strong>（<code>event-common-type.rosetta:L305</code>）：商品テンプレートの外側で、取引全体の業務・規制・仲介ロールを <code>PartyRoleEnum</code>（全 56 値、<code>base-staticdata-party-enum.rosetta:L62-L118</code>）で注釈する。さらに <code>PartyRole -&gt; ownershipPartyReference (0..1)</code>（<code>base-staticdata-party-type.rosetta:L174-L175</code>）により、共有電文上で「どの当事者視点のロール情報か」を識別できる（<code>ingest-fpml-confirmation-party-func.rosetta:L695-L714</code> の <code>MapRelatedPartyToPartyRole</code> でも FpML の <code>partyTradeInformation -&gt; partyReference</code> がここに設定される）。</li>
+      </ul>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24%;"><code>PartyRoleEnum</code> 値（行番号）</th>
+            <th style="width: 40%;">一次ソース上の定義要旨（<code>base-staticdata-party-enum.rosetta</code>）</th>
+            <th style="width: 36%;">FX フロント Booking での主な用途</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>BookingParty</code> <span class="cite-badge">L70</span></td>
+            <td>取引処理を支える組織が記帳・記録した対象のエンティティ。規制報告不要のワークフローで自社側を明示するために用いる。</td>
+            <td>社内内部取引（Back-to-Back）や非報告対象ワークフローにおける記帳主体の明示。</td>
+          </tr>
+          <tr>
+            <td><code>ExecutingEntity</code> <span class="cite-badge">L93</span></td>
+            <td>取引を執行したエンティティ（直接執行なら報告当事者自身、代理執行なら関連会社やエージェント）。</td>
+            <td>約定を実際に執行した法人・拠点の識別（規制報告・内部統制）。</td>
+          </tr>
+          <tr>
+            <td><code>ExecutingBroker</code> <span class="cite-badge">L92</span></td>
+            <td>取引を執行したセルサイド機関（プライスメーカー）。</td>
+            <td>FX PB Give-up における執行銀行（EB）の明示。</td>
+          </tr>
+          <tr>
+            <td><code>ExecutionAgent</code> <span class="cite-badge">L94</span></td>
+            <td>投資家に代わって取引を執行するバイサイド機関（運用会社・アセットマネジャー等）。</td>
+            <td>ファンド一括約定（Block Trade）や投資一任口座の執行主体。</td>
+          </tr>
+          <tr>
+            <td><code>ArrangingBroker</code> <span class="cite-badge">L66</span></td>
+            <td>当事者同士を引き合わせた仲介機関（インターディーラーブローカー / ボイスブローカー等）。</td>
+            <td>IDB 経由のインターバンク FX Forward / Option 仲介先（FpML <code>brokerPartyReference</code> から自動変換、<code>ingest-fpml-confirmation-party-func.rosetta:L679-L686</code>）。</td>
+          </tr>
+          <tr>
+            <td><code>ExecutionFacility</code> <span class="cite-badge">L95</span></td>
+            <td>取引が執行された取引所・電子プラットフォーム（SEF / DCM / FX ECN 等）。</td>
+            <td>EBS・Refinitiv・360T・FXall 等の電子執行基盤のロール注釈（<code>ExecutionDetails -&gt; executionVenue</code> と併用）。</td>
+          </tr>
+          <tr>
+            <td><code>PrimeBroker</code> <span class="cite-badge">L102</span></td>
+            <td>CCP 清算を使わず、2 者の経済当事者の間に割り込んで信用リスクを引き受ける機関。</td>
+            <td>FX プライム・ブローカレッジ（Give-up）における PB 銀行の明示。</td>
+          </tr>
+          <tr>
+            <td><code>Beneficiary</code> <span class="cite-badge">L69</span></td>
+            <td>取引の経済的便益を享受する組織。<strong>PB 経由でヘッジファンドが取引する場合、主当事者は PB だが受益者はファンド</strong>と公式例示されている。</td>
+            <td>FX PB 取引の Street Side / Client Side における最終受益ファンドの明示。</td>
+          </tr>
+          <tr>
+            <td><code>Client</code> <span class="cite-badge">L79</span></td>
+            <td>MiFIR 定義の顧客（投資家等）。多くの実務場面で <code>Beneficiary</code> と同義。</td>
+            <td>対顧客取引（Sales Desk）や PB 取引におけるバイサイド顧客の識別。</td>
+          </tr>
+          <tr>
+            <td><code>TradeSource</code> <span class="cite-badge">L114</span></td>
+            <td>取引レコードを最初に供給・送信した組織・システム。</td>
+            <td>フロント OMS / ECN / マッチング基盤等の取引発生源の監査証跡。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>2-3. トレーディングブック（Book）の CDM マッピング設計</h3>
+      <p>
+        フロント Booking システムでは、すべての取引が P&amp;L・リスク集計の基本単位である <strong>トレーディングブック（Book、例：<code>FX-FWD-RISK-TYO</code>）</strong> に帰属します。しかし、<strong>CDM の一次ソース（<code>Trade</code>・<code>TradableProduct</code>・<code>Party</code>・<code>Portfolio</code> 等）には <code>book</code> や <code>TradingBook</code> という専用属性・型は存在しません</strong>。そこで実務設計では、用途に応じて次の推奨アプローチを採用します。
+      </p>
+
+      <h4>推奨設計（主軸）：<code>Party -&gt; businessUnit</code>（<code>BusinessUnit</code>）による構造化マッピング</h4>
+      <p>
+        最も標準的かつ <code>TradeState</code> 内に永続保持できる方法が、<code>Party -&gt; businessUnit (0..*)</code>（<code>base-staticdata-party-type.rosetta:L143, L90-L95</code>）を使う設計です。<code>businessUnit</code> は複数件持てるため、「部署（Division）」「デスク（Desk）」「ブック（Book）」をそれぞれ <code>BusinessUnit</code> 要素として格納し、<code>identifier -&gt; assignedIdentifier -&gt; identifier [metadata scheme]</code> で自社コード体系を明示できます。
+      </p>
+
+      <div class="code-header">
+        <span>推奨 JSON パターン：Global Bank A の <code>Party</code> 配下に Book・Trader・House Account を格納する構成</span>
+      </div>
+      <pre><code>{
+  <span class="mt">"@key:external"</span>: <span class="st">"bankA-fx-risk"</span>,
+  "partyId": [ {
+    "identifier": { <span class="mt">"@scheme"</span>: <span class="st">"http://www.fpml.org/coding-scheme/external/iso17442"</span>, "@data": <span class="st">"549300BANKA000000001"</span> },
+    "identifierType": <span class="st">"LEI"</span>
+  } ],
+  "name": { "@data": <span class="st">"Global Bank A"</span> },
+  "businessUnit": [ {
+    <span class="mt">"@key:external"</span>: <span class="st">"bu-fx-fwd-risk-tyo"</span>,
+    "name": <span class="st">"FX-FWD-RISK-TYO"</span>,
+    "identifier": {
+      "issuer": { <span class="mt">"@scheme"</span>: <span class="st">"urn:bankA:org-hierarchy"</span>, "@data": <span class="st">"BANKA-BOOK-MASTER"</span> },
+      "assignedIdentifier": [ {
+        "identifier": { <span class="mt">"@scheme"</span>: <span class="st">"urn:bankA:trading-book-code"</span>, "@data": <span class="st">"BK-TYO-FXFWD-01"</span> }
+      } ]
+    }
+  } ],
+  "person": [ {
+    <span class="mt">"@key:external"</span>: <span class="st">"person-tsato"</span>,
+    "personId": [ {
+      "identifier": { <span class="mt">"@scheme"</span>: <span class="st">"urn:bankA:employee-id"</span>, "@data": <span class="st">"EMP-1042"</span> },
+      "identifierType": <span class="st">"EMPL"</span>
+    } ],
+    "firstName": <span class="st">"Taro"</span>,
+    "surname": <span class="st">"Sato"</span>
+  } ],
+  "personRole": [ {
+    "personReference": { <span class="mt">"@ref:external"</span>: <span class="st">"person-tsato"</span> },
+    "role": [ { "@data": <span class="st">"Trader"</span> } ]
+  } ],
+  "account": {
+    <span class="mt">"@key:external"</span>: <span class="st">"acc-house-fx01"</span>,
+    "accountNumber": { <span class="mt">"@scheme"</span>: <span class="st">"urn:bankA:house-account"</span>, "@data": <span class="st">"ACC-HOUSE-FX01"</span> },
+    "accountName": { "@data": <span class="st">"Tokyo FX Forward Risk House Account"</span> },
+    "accountType": { "@data": <span class="st">"House"</span> }
+  }
+}</code></pre>
+
+      <h4>併用パターンと避けるべき代用案の比較</h4>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 24%;">マッピング案</th>
+            <th style="width: 14%;">推奨度</th>
+            <th style="width: 34%;">適合するユースケース</th>
+            <th style="width: 28%;">一次ソース上の制約・限界</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong><code>Party -&gt; businessUnit</code></strong><br /><span class="cite-badge">base-staticdata-party-type.rosetta:L90-L95</span></td>
+            <td><strong>推奨（主軸）</strong></td>
+            <td>Desk / Book の階層管理、<code>TradeState</code> 単体での永続保持、FpML <code>businessUnit</code> との相互運用。</td>
+            <td><code>BusinessUnit</code> 間に親子参照属性はないため、階層は <code>businessUnit (0..*)</code> の複数要素＋スキーム名（Desk / Book）で区別する。</td>
+          </tr>
+          <tr>
+            <td><strong><code>Party -&gt; account</code> / <code>WorkflowStep -&gt; account</code></strong><br /><span class="cite-badge">base-staticdata-party-type.rosetta:L65-L79, L146</span><br /><span class="cite-badge">event-workflow-type.rosetta:L54</span></td>
+            <td><strong>併用可</strong></td>
+            <td>Book がそのまま会計勘定・自己勘定（<code>AccountTypeEnum -&gt; House</code>）や顧客口座（<code>Client</code>）と 1 対 1 で対応する場合。</td>
+            <td><code>Party -&gt; account</code> は <code>0..1</code> のため 1 当事者 1 口座まで。また公式 FpML 変換 <code>MapParty</code> では未マッピング（<code>ingest-fpml-confirmation-party-func.rosetta:L402</code>）。</td>
+          </tr>
+          <tr>
+            <td><strong><code>WorkflowStep -&gt; workflowState -&gt; partyCustomisedWorkflow</code></strong><br /><span class="cite-badge">event-workflow-type.rosetta:L95, L121-L128</span></td>
+            <td><strong>補助限定</strong></td>
+            <td>承認ルート、起票端末 ID、戦略コードなど、イベント処理時のみ必要な自社固有メタデータ（<code>itemName</code> / <code>itemValue</code>）。</td>
+            <td><code>TradeState</code> 内部には保持されない。また <code>PartyCustomisedWorkflowChoice</code> により <code>partyReference</code> か <code>partyName</code> のどちらか一方のみ指定。</td>
+          </tr>
+          <tr>
+            <td><code>Trade -&gt; collateral -&gt; portfolioIdentifier</code> や <code>tradeIdentifier</code> 文字列連結への流用</td>
+            <td><strong>非推奨</strong></td>
+            <td>（流用すべきでない）</td>
+            <td><code>collateral -&gt; portfolioIdentifier</code> は CSA 担保ポートフォリオ専用（<code>product-collateral-type.rosetta:L20</code>）であり、<code>condition CollateralExists</code>（<code>L25-L26</code>）により <code>portfolioIdentifier</code> 単独では無効となる。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 3: Internal Trades & Book Transfer -->
+    <section>
+      <h2>3. 内部取引（Sales–Trading Back-to-Back）とブック移管（Book Transfer）</h2>
+      <p>
+        大手銀行の FX 業務では、対顧客ビジネスを担う Sales Desk と市場リスクを集中管理する Trading Desk が分離されており、顧客約定と同時に社内でリスクを受け渡す <strong>Back-to-Back 内部取引</strong> や、期中での <strong>ブック移管（Book Transfer）</strong> が日常的に発生します。
+      </p>
+
+      <h3>3-1. Sales–Trading Back-to-Back の推奨表現（2 取引＋<code>packageReference</code> 連結）</h3>
+      <p>
+        対顧客取引と社内カバー取引は、経済条件（レートや相手方）が異なるため 1 つの <code>Trade</code> に混在させず、<strong>2 本の独立した <code>Trade</code>（<code>TradeState</code>）として表現し、<code>ExecutionDetails -&gt; packageReference</code>（<code>IdentifiedList</code>）で相互連結する</strong>のが CDM の正規設計です。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 18%;">項目</th>
+            <th style="width: 41%;">取引 ①：対外顧客取引（External Trade）</th>
+            <th style="width: 41%;">取引 ②：社内カバー取引（Internal Back-to-Back）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong><code>counterparty (2..2)</code></strong></td>
+            <td><code>Party1</code> = Corp C（顧客 LEI）<br /><code>Party2</code> = Global Bank A（Sales Book）</td>
+            <td><code>Party1</code> = Global Bank A（Sales Book）<br /><code>Party2</code> = Global Bank A（Trading Book）</td>
+          </tr>
+          <tr>
+            <td><strong><code>party</code>（同一 LEI の区別）</strong></td>
+            <td>Corp C の <code>Party</code> と、Bank A（<code>businessUnit: FX-SALES-TYO</code>）の <code>Party</code>。</td>
+            <td><strong>同じ LEI を持つ 2 つの <code>Party</code> インスタンス</strong>を別々の <code>@key:external</code> で定義し、<code>businessUnit</code>（<code>FX-SALES-TYO</code> vs <code>FX-FWD-RISK-TYO</code>）および必要に応じ <code>account</code> を分ける。</td>
+          </tr>
+          <tr>
+            <td><strong>レートと P&amp;L 分離</strong></td>
+            <td>顧客約定レート <code>150.25</code>（市場レート <code>150.10</code> ＋ Sales Margin <code>0.15</code>）。対顧客の <code>derivedQuantity</code> = <code>1,502,500,000 JPY</code>。</td>
+            <td>社内カバーレート <code>150.10</code>。<code>derivedQuantity</code> = <code>1,501,000,000 JPY</code>。2 取引の差額 <code>1,500,000 JPY</code> が Sales Book の収益として構造上分離される。</td>
+          </tr>
+          <tr>
+            <td><strong><code>partyRole</code></strong></td>
+            <td><code>ReportingParty</code>（Bank A）、<code>Client</code>（Corp C）、<code>ExecutingEntity</code>（Bank A）。</td>
+            <td><strong><code>BookingParty</code></strong>（Bank A：非報告ワークフローの自社記帳明示、<code>base-staticdata-party-enum.rosetta:L70</code>）。規制報告対象外であることを対外取引と区別できる。</td>
+          </tr>
+          <tr>
+            <td><strong>紐づけ（<code>packageReference</code>）</strong></td>
+            <td colspan="2">両取引の <code>executionDetails -&gt; packageReference</code>（および同一 <code>BusinessEvent</code> で同時起票する場合は <code>EventInstruction -&gt; packageInformation</code>、<code>event-workflow-type.rosetta:L79</code>）に共通の <code>IdentifiedList</code>（<code>listId: PKG-20261221-001</code>、<code>componentId: [EXT-001, INT-001]</code>）を設定する。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="code-header">
+        <span>Back-to-Back 連結の必須制約チェック：<code>Trade -&gt; condition PackageTrade</code>（<code>event-common-type.rosetta:L315-L317</code>）</span>
+      </div>
+      <pre><code><span class="cm">// base-staticdata-identifier-type.rosetta:L28-L33</span>
+<span class="kw">type</span> <span class="ty">IdentifiedList</span>:
+    listId <span class="ty">Identifier</span> (1..1)
+    componentId <span class="ty">Identifier</span> (2..*)   <span class="cm">// ← 必ず 2 件以上の取引識別子が必要</span>
+    price <span class="ty">Price</span> (0..1)
+
+<span class="cm">// event-common-type.rosetta:L315-L317</span>
+<span class="kw">condition</span> PackageTrade:
+    <span class="kw">if</span> executionDetails -&gt; packageReference <span class="kw">exists</span>
+    <span class="kw">then</span> executionDetails -&gt; packageReference -&gt; componentId -&gt; assignedIdentifier
+        <span class="kw">contains</span> tradeIdentifier -&gt; assignedIdentifier</code></pre>
+      <p>
+        実務で注意すべき点は、<code>Trade -&gt; condition PackageTrade</code> により、<strong>各取引自身の <code>tradeIdentifier -&gt; assignedIdentifier</code> が <code>packageReference -&gt; componentId</code> の中に含まれていなければならない</strong>ことです。また、対外取引と内部取引を 1 つの <code>BusinessEvent</code> で同時に起票する場合は <code>instruction</code> 配列に 2 件の <code>ExecutionInstruction</code> を並べますが、<code>Qualify_Execution</code>（<code>event-qualification-func.rosetta:L190</code>）は <code>instruction -&gt; primitiveInstruction only-element</code> を使うため、1 件ずつ別イベントとして起票するか、複数取引パッケージ起票では <code>Qualify_Execution</code> が <code>False</code> になる（<code>only-element</code> が複数要素で不成立となる）挙動を把握した上で設計します。
+      </p>
+
+      <h3>3-2. ブック移管（Book Transfer）の 2 パターンと一次ソースの制約境界</h3>
+      <p>
+        既存取引を期中で別のブックへ移す「ブック移管（Book Transfer）」は、<strong>移管先が「別法人（異なる LEI）」か「同一法人内の別デスク（同一 LEI）」か</strong>によって、CDM 上の正規表現が大きく異なります。
+      </p>
+
+      <h4>パターン A：別法人（異なる LEI・海外子会社／支店等）へのブック移管 &rarr; 正規の Novation</h4>
+      <p>
+        契約当事者の法人格が変わるため、法的にもリスク管理上も <strong>Novation（更改）</strong> として表現します（Lesson 0009 参照）。1 つの <code>BusinessEvent</code>（<code>intent = EventIntentEnum -&gt; Novation</code>）で <code>SplitInstruction</code> を用い、2 つの <code>breakdown</code> を実行します。
+      </p>
+      <ol>
+        <li><strong>Breakdown 1（元取引の閉鎖）</strong>：<code>QuantityChangeInstruction</code>（<code>direction = Replace</code>、数量 <code>0.0</code>）により元法人との取引を閉鎖する。</li>
+        <li><strong>Breakdown 2（新法人取引の生成）</strong>：<code>PartyChangeInstruction</code>（<code>event-common-type.rosetta:L192-L196</code>）で新法人の <code>counterparty</code>（新 <code>businessUnit</code> を持つ <code>Party</code>）と必須の新しい <code>tradeId</code>（<code>1..*</code>）を指定する。</li>
+      </ol>
+      <p>
+        このとき <code>Create_PartyChange</code>（<code>event-common-func.rosetta:L897-L958</code>）は、① <code>ReplaceParty</code> で <code>party</code> リストを差し替え、② <code>tradeIdentifier</code> を新しい <code>tradeId</code> に置換し、③ <code>contractDetails -&gt; documentation</code> 配下の <code>LegalAgreement</code> に対しても <code>Create_AgreementPartyChange</code> を自動適用し、④ <strong><code>transferHistory</code> を <code>EmptyTransferHistory()</code> で空にクリア</strong>します（移管前の旧法人との決済履歴は新法人取引へ引き継がれない）。また <code>Qualify_Novation</code>（<code>event-qualification-func.rosetta:L295-L312</code>）に適合します。
+      </p>
+
+      <h4>パターン B：同一法人（同一 LEI）内のブック移管 &rarr; 一次ソース上の変更制約と推奨実務設計</h4>
+      <p>
+        一方、同一法人内の Desk A（例：Exotic Book）から Desk B（例：Vanilla Book）へポジションを移す場合、対外顧客との法的契約（LEI・UTI・ISDA Master）は一切変わっていません。ここで一次ソースの関数実装を確認すると、重要な境界が見えてきます。
+      </p>
+      <ul>
+        <li><strong>制約① <code>Create_TermsChange</code> では <code>businessUnit</code> / <code>account</code> を変更できない</strong>：<code>Create_TermsChange</code>（<code>event-common-func.rosetta:L1021-L1047</code>）が受け取る <code>TermsChangeInstruction</code>（<code>event-common-type.rosetta:L180-L186</code>）の入力は <code>product</code>・<code>ancillaryParty</code>・<code>adjustment</code> の 3 属性のみであり、<code>Trade -&gt; party</code>（配下の <code>businessUnit</code> や <code>account</code>）や <code>partyRole</code> を書き換えることはできません。</li>
+        <li><strong>制約② 対外取引に <code>Create_PartyChange</code> を使うと法的契約まで別取引扱いになる</strong>：<code>Create_PartyChange</code> は新しい <code>tradeId</code> を必須とし、元取引の閉鎖・<code>transferHistory</code> のクリアを伴うため、対外顧客との同一 UTI 契約を維持すべき社内ブック移管には適しません。さらに内部の <code>ReplaceParty</code>（<code>base-staticdata-party-func.rosetta:L26-L36</code>）は <code>if item = oldParty then newParty else item</code> の後に <code>distinct</code> をかけるため、同一 LEI の 2 つの <code>Party</code> オブジェクト間で属性の差別化が不十分だと重複排除されるリスクもあります。</li>
+      </ul>
+      <p>
+        したがって、同一法人内のブック移管では、次のいずれかの設計を採用するのが整合的です。
+      </p>
+      <ol>
+        <li><strong>推奨設計（社内内部取引の張替え／オフセット）</strong>：対外取引（Client &harr; Bank Sales）は変更せず維持し、社内 Back-to-Back 取引側で「旧 Book との内部取引を全解約（<code>Termination</code>）し、新 Book との内部取引を新規約定（<code>Execution</code>）する」か、「旧 Book &harr; 新 Book 間の移管用内部取引（Mirror / Offset Trade）」を起票する。これにより、対外契約の UTI・決済履歴を汚さずに両 Book のポジションと P&amp;L を厳密に管理できます。</li>
+        <li><strong>補助設計（ポジション／ワークフロー管理層での再帰属）</strong>：Back-to-Back 内部取引を持たない単純な Booking 構成では、対外取引の <code>TradeState</code> 自体は変えず、外側の社内ブック管理台帳または <code>WorkflowStep -&gt; workflowState -&gt; partyCustomisedWorkflow</code> でブック帰属変更の監査記録を管理します。</li>
+      </ol>
+    </section>
+
+    <!-- Section 4: FX Prime Brokerage & Give-up -->
+    <section>
+      <h2>4. FX プライム・ブローカレッジ（FX PB）と Give-up のモデリング</h2>
+      <p>
+        為替市場、とりわけヘッジファンドや機関投資家の取引で広く利用されるのが <strong>FX プライム・ブローカレッジ（FX Prime Brokerage: FX PB）</strong> と <strong>Give-up（ギブアップ）</strong> です。ファンドは複数の執行銀行（Executing Broker: EB）から最良レートを引き出して約定しつつ、実際の法的契約・与信枠・ネッティング決済・CSA 担保管理は 1 社のプライムブローカー（Prime Broker: PB）へ集約します。
+      </p>
+
+      <h3>4-1. 3 者構造と 2 本の双務契約（Street Side &amp; Client Side）</h3>
+      <p>
+        Give-up が成立すると、PB が EB と Client の間に割り込む（Step-in）ことで、経済条件が同一の <strong>2 本の独立した双務契約（<code>Trade</code>）</strong> が形成されます。
+      </p>
+
+      <div class="lineage-diagram" role="figure" aria-label="FX プライム・ブローカレッジ Give-up の 3 者構造と 2 本の双務契約">
+        <div class="lineage-diagram-header">
+          <span class="lineage-diagram-title">FX PB Give-up の構造：仮約定（Alpha）から Street Side（Beta）＋ Client Side（Gamma）への変換</span>
+        </div>
+        <div class="lineage-diagram-body">
+          <svg class="lineage-svg" viewBox="0 0 920 260" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="l16-arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#2874a6" />
+              </marker>
+              <marker id="l16-arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e7e34" />
+              </marker>
+            </defs>
+
+            <!-- Top: Alpha -->
+            <rect x="20" y="14" width="880" height="72" rx="8" fill="#f8fbfd" stroke="#2874a6" stroke-width="1.2" stroke-dasharray="5 3" />
+            <text x="36" y="34" font-size="11.5" font-weight="700" fill="#1b4f72">Step 1（2 段階 Give-up の場合）：執行（Alpha 仮約定） — EB B と Fund X がレート 150.12 で合意</text>
+            <rect x="60" y="44" width="210" height="32" rx="5" fill="#ffffff" stroke="#1b4f72" stroke-width="1.2" />
+            <text x="165" y="65" text-anchor="middle" font-size="11" font-weight="700" fill="#1b4f72">Executing Broker B (Party1)</text>
+            <line x1="274" y1="60" x2="638" y2="60" stroke="#2874a6" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#l16-arr-blue)" />
+            <text x="456" y="54" text-anchor="middle" font-size="10.5" fill="#1b4f72">Alpha Trade（USD 20M @ 150.12）&rarr; Give-up 成立時に QuantityChange(0) で閉鎖</text>
+            <rect x="644" y="44" width="210" height="32" rx="5" fill="#ffffff" stroke="#1b4f72" stroke-width="1.2" />
+            <text x="749" y="65" text-anchor="middle" font-size="11" font-weight="700" fill="#1b4f72">Hedge Fund X (Party2)</text>
+
+            <!-- Arrow down -->
+            <line x1="460" y1="88" x2="460" y2="118" stroke="#1e7e34" stroke-width="2" marker-end="url(#l16-arr-green)" />
+            <text x="472" y="108" font-size="10.5" font-weight="700" fill="#145523">PB P が Step-in（Split + PartyChange &times; 2 または 2 本同時 Execution）</text>
+
+            <!-- Bottom: Beta & Gamma -->
+            <rect x="20" y="124" width="880" height="122" rx="8" fill="#edf7f0" stroke="#1e7e34" stroke-width="1.4" />
+            <text x="36" y="144" font-size="11.5" font-weight="700" fill="#145523">Step 2：Give-up 成立後の 2 本の双務契約（信用リスクは Prime Broker P に集約）</text>
+
+            <!-- EB B -->
+            <rect x="44" y="160" width="180" height="66" rx="6" fill="#ffffff" stroke="#1b4f72" stroke-width="1.5" />
+            <text x="134" y="182" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1b4f72">Executing Broker B</text>
+            <text x="134" y="200" text-anchor="middle" font-size="10" fill="#586069">PartyRole: ExecutingBroker</text>
+            <text x="134" y="216" text-anchor="middle" font-size="10" fill="#586069">Beta の Party1</text>
+
+            <!-- PB P -->
+            <rect x="355" y="156" width="210" height="74" rx="6" fill="#fff8eb" stroke="#b7791f" stroke-width="1.8" />
+            <text x="460" y="178" text-anchor="middle" font-size="12" font-weight="700" fill="#7c5210">Prime Broker P</text>
+            <text x="460" y="196" text-anchor="middle" font-size="10" fill="#7c5210">PartyRole: PrimeBroker</text>
+            <text x="460" y="212" text-anchor="middle" font-size="10" fill="#586069">Beta の Party2 / Gamma の Party1</text>
+            <text x="460" y="224" text-anchor="middle" font-size="9.5" fill="#586069">servicingParty（PB 口座管理）</text>
+
+            <!-- Fund X -->
+            <rect x="696" y="160" width="180" height="66" rx="6" fill="#ffffff" stroke="#1b4f72" stroke-width="1.5" />
+            <text x="786" y="182" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1b4f72">Hedge Fund X</text>
+            <text x="786" y="200" text-anchor="middle" font-size="10" fill="#586069">PartyRole: Beneficiary / Client</text>
+            <text x="786" y="216" text-anchor="middle" font-size="10" fill="#586069">Gamma の Party2</text>
+
+            <!-- Links Beta & Gamma -->
+            <line x1="224" y1="193" x2="351" y2="193" stroke="#1e7e34" stroke-width="2" marker-end="url(#l16-arr-green)" />
+            <text x="288" y="184" text-anchor="middle" font-size="10" font-weight="700" fill="#145523">Beta (Street Side)</text>
+            <text x="288" y="210" text-anchor="middle" font-size="9.5" fill="#586069">新 TradeId / ISDA(EB-PB)</text>
+
+            <line x1="565" y1="193" x2="692" y2="193" stroke="#1e7e34" stroke-width="2" marker-end="url(#l16-arr-green)" />
+            <text x="628" y="184" text-anchor="middle" font-size="10" font-weight="700" fill="#145523">Gamma (Client Side)</text>
+            <text x="628" y="210" text-anchor="middle" font-size="9.5" fill="#586069">新 TradeId / PB Agreement</text>
+          </svg>
+        </div>
+      </div>
+
+      <p>
+        一次ソース <code>base-staticdata-party-enum.rosetta</code> には、この構造を直接支える定義が明記されています。
+      </p>
+      <ul>
+        <li><strong><code>PartyRoleEnum -&gt; PrimeBroker</code>（<code>L102</code>）</strong>：<em>"The organization that takes on or took on the credit risk for this trade by stepping in between the two economic parties (without a central counterparty clearing mechanism)."</em> と定義され、CCP 清算（<code>ClearingOrganization</code>、<code>L78</code>）とは明確に区別されています。</li>
+        <li><strong><code>PartyRoleEnum -&gt; Beneficiary</code>（<code>L69</code>）</strong>：<em>"an example occurs when a hedge fund trades via a prime broker; in this case the principal is the prime broker, but the beneficiary is the hedge fund. This can be represented as a payer/receiver account in the name of the hedge fund, but it is also possible to add the party role of 'Beneficiary'"</em> と公式に解説されており、PB 取引における実質受益者の表現方法（<code>Account -&gt; accountBeneficiary</code> または <code>PartyRoleEnum -&gt; Beneficiary</code>）が一次ソースに示されています。</li>
+        <li><strong>口座の主従関係（<code>Account</code>、<code>base-staticdata-party-type.rosetta:L65-L79</code>）</strong>：ファンドが PB 上に開く PB 口座は、<code>accountType: Client</code>、<code>accountBeneficiary: Fund X</code>、<code>servicingParty: PB P</code>（帳簿上で口座を管理する法人）として表現します。なお、EB に対してファンド名を秘匿する匿名 Give-up（Anonymous Give-up）の運用では、Street Side（Beta）の <code>party</code> / <code>partyRole</code> に Fund X を記載せず、PB 側の口座コードのみを記す設計も可能です。</li>
+      </ul>
+
+      <h3>4-2. Give-up のイベント設計（2 方式）と CCP 清算・Novation との Qualification 境界</h3>
+      <p>
+        FX PB Give-up のライフサイクルイベントには、実務の執行方式に応じて次の 2 つの構築パターンがあります。
+      </p>
+      <ol>
+        <li><strong>方式 1（2 段階 Give-up：Alpha 仮約定 &rarr; <code>Split</code> + <code>PartyChange</code> &times; 2）</strong>：まず EB B と Fund X の仮約定（Alpha）が存在し、PB P の Give-up 承認時点で <code>SplitInstruction</code> の 3 つの <code>breakdown</code> を実行します（① Alpha を <code>QuantityChange(0)</code> で閉鎖、② <code>PartyChange</code> で <code>Party2</code> を PB P へ置換し <code>partyRole: PrimeBroker</code>・新 <code>tradeId</code> を付与して Street Side Beta を生成、③ <code>PartyChange</code> で <code>Party1</code> を PB P へ置換し <code>partyRole: PrimeBroker</code>・新 <code>tradeId</code> を付与して Client Side Gamma を生成）。データ構造としては CCP 清算（<code>clearing-func-input.json:L1-L92</code>）と同型です。</li>
+        <li><strong>方式 2（同時成立 / Direct Give-up：事前与信チェック下での 2 本同時 <code>Execution</code>）</strong>：FX ECN 等で PB の与信枠を事前検証した上で約定と同時に 2 契約が直接成立する場合、1 つの <code>BusinessEvent</code> の <code>instruction (0..*)</code> に Street Side と Client Side の 2 件の <code>ExecutionInstruction</code>（＋<code>ContractFormationInstruction</code>）を並べ、<code>packageReference</code>（<code>IdentifiedList</code>）で相互連結します。これは Open Offer 清算と同型です。</li>
+      </ol>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">一次ソース上の重要な境界：<code>Qualify_GiveUp</code> 不在と他 <code>Qualify_*</code> 関数との関係</div>
+        <p style="margin-bottom: 0.6rem;">
+          一次ソース <code>event-qualification-func.rosetta</code>（全 35 関数）および <code>EventIntentEnum</code>（<code>event-common-enum.rosetta:L28-L50</code>）を検証すると、<strong><code>Qualify_GiveUp</code> 関数も <code>EventIntentEnum -&gt; GiveUp</code> も現行 CDM には存在しません</strong>。似た構造を持つ他イベントとの判定境界は次の通りです。
+        </p>
+        <table style="margin-bottom: 0;">
+          <thead>
+            <tr>
+              <th style="width: 24%;">比較対象イベント</th>
+              <th style="width: 22%;"><code>after</code> 取引数（closed / open）</th>
+              <th style="width: 26%;">一次ソース Qualification 条件</th>
+              <th style="width: 28%;">FX PB Give-up への適用可否</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>CCP 清算</strong><br /><code>Qualify_ClearedTrade</code><br /><span class="cite-badge">event-qualification-func.rosetta:L116-L137</span></td>
+              <td>closed = 1<br />open = 2</td>
+              <td><code>intent = Clearing</code> かつ有効 2 件ともに <code>partyRole -> role contains ClearingOrganization</code>。</td>
+              <td><strong>不適合</strong>（PB は <code>PrimeBroker</code> であり CCP ではない。<code>Clearing</code> や <code>ClearingOrganization</code> を偽装設定してはならない）。</td>
+            </tr>
+            <tr>
+              <td><strong>全額更改</strong><br /><code>Qualify_Novation</code><br /><span class="cite-badge">event-qualification-func.rosetta:L295-L312</span></td>
+              <td>closed = 1<br />open = 1</td>
+              <td><code>intent = Novation</code> かつ <code>openTradeStates count = 1</code>。</td>
+              <td><strong>1 本 &rarr; 2 本分割は不適合</strong>（open = 2 のため）。ただし「EB–Client 取引を 1 本の EB–PB 取引へ単独で引き取る Step-in」のみであれば <code>open = 1</code> となり適合する。</td>
+            </tr>
+            <tr>
+              <td><strong>ファンド配分</strong><br /><code>Qualify_Allocation</code><br /><span class="cite-badge">event-qualification-func.rosetta:L53-L74</span></td>
+              <td>closed = 1<br />open &ge; 1</td>
+              <td><code>intent = Allocation</code> かつ有効全件の相手方が元取引と不一致。</td>
+              <td><strong>概念・意図が異なる</strong>（Allocation はブロック取引を複数ファンドへ数量分割するイベントであり、PB の信用仲介 2 本化とは異なる）。</td>
+            </tr>
+            <tr>
+              <td><strong>FX PB Give-up（1 &rarr; 2）</strong></td>
+              <td>closed = 1<br />open = 2（方式 1）<br />または open = 2（方式 2）</td>
+              <td>標準の <code>Qualify_*</code> は未定義（<code>eventQualifier</code> は空）。</td>
+              <td><strong>設計指針</strong>：構造は正規の <code>Split + PartyChange</code>（または 2 本 <code>Execution</code> + <code>packageReference</code>）＋<code>PartyRoleEnum -&gt; PrimeBroker</code> で記述し、Give-up 固有のステータス（Alleged / Accepted / Rejected 等）は <code>WorkflowStep -&gt; workflowState</code> で管理する。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>4-3. フロント Booking・内部取引・Give-up 設計レビューの 6 チェックポイント</h3>
+      <ol>
+        <li><strong>担当者データの整合性</strong>：<code>NaturalPerson</code> が <code>(firstName &amp; surname)</code> または <code>personId</code> のいずれかを満たし（<code>base-staticdata-party-type.rosetta:L124-L125</code>）、<code>middleName</code> と <code>initial</code> を併記していないか（<code>L127-L128</code>）。また「セールス担当」に存在しない列挙値を入れていないか。</li>
+        <li><strong>口座の配置場所と多重度</strong>：契約当事者あたり複数口座が必要な場合に <code>Party -&gt; account (0..1)</code> へ押し込もうとしていないか（<code>WorkflowStep -&gt; account (0..*)</code> や決済 <code>PartyReferencePayerReceiver</code> と役割分担しているか）。</li>
+        <li><strong>Book マッピングの正規性</strong>：Book 情報を <code>Party -&gt; businessUnit</code>（＋必要に応じ <code>AccountTypeEnum -&gt; House</code>）へ配置し、<code>Trade -&gt; collateral -&gt; portfolioIdentifier</code> 等へ誤流用していないか。</li>
+        <li><strong>Back-to-Back のパッケージ制約</strong>：対外取引と内部取引を <code>packageReference</code>（<code>IdentifiedList</code>）で結ぶ際、<code>componentId</code> が 2 件以上あり、各取引自身の <code>tradeIdentifier -&gt; assignedIdentifier</code> を含んでいるか（<code>event-common-type.rosetta:L315-L317</code>）。</li>
+        <li><strong>ブック移管の法人境界</strong>：別法人移管には <code>Split + PartyChange</code>（<code>Novation</code>、新 <code>tradeId</code> 必須・<code>transferHistory</code> クリア考慮）を使い、同一法人内移管で <code>Create_TermsChange</code> による <code>businessUnit</code> 変更を想定していないか（<code>event-common-func.rosetta:L1021-L1047</code>）。</li>
+        <li><strong>FX PB Give-up のロールと Qualification 境界</strong>：<code>PrimeBroker</code> / <code>ExecutingBroker</code> / <code>Beneficiary</code> と <code>Account -&gt; servicingParty</code> / <code>accountBeneficiary</code> を正確に設定し、PB Give-up に <code>ClearingOrganization</code> や <code>EventIntentEnum -&gt; Clearing</code> を誤設定していないか。</li>
+      </ol>
+    </section>
+
+    <!-- Section 5: Interactive Mapping Challenge -->
+    <section>
+      <h2>5. 実践演習①：実務データ項目 &harr; <code>.rosetta</code> 構造マッピング演習</h2>
+      <p>
+        フロント Booking・内部取引・ブック移管・FX PB Give-up の各実務要件に対し、一次ソースの型・制約に適合する CDM 表現を選択して「検証」を押してください。
+      </p>
+
+      <div class="mapping-challenge">
+        <!-- Mapping 1 -->
+        <div class="mapping-item"
+          data-answer="Party -> businessUnit に Book 名称と Identifier（issuer + assignedIdentifier）を格納し、担当者は Party -> person（personId: EMPL 等）と personRole（personReference + role: Trader）で分離して登録する"
+          data-explanation="<code>Party</code>（<code>base-staticdata-party-type.rosetta:L137-L147</code>）は <code>businessUnit (0..*)</code>・<code>person (0..*)</code>・<code>personRole (0..*)</code> を持ちます。<code>NaturalPerson</code> は <code>condition NameOrIdChoice</code>（<code>L124-L125</code>）により氏名または <code>personId</code> が必須であり、役割は <code>NaturalPersonRole -&gt; personReference</code> で個人へ紐づけます。">
+          <div class="mapping-prompt">
+            演習 1：FX Forward 取引のフロント属性「トレーディングブック <code>BK-TYO-FXFWD-01</code>」および「執行トレーダー（社員 ID <code>EMP-1042</code>）」を <code>Trade</code> 内に永続保持する正規マッピングは？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Trade -> collateral -> portfolioIdentifier にブックコードを格納し、担当者の役割は Party -> partyRole に Trader を直接設定する">Trade -&gt; collateral -&gt; portfolioIdentifier にブックコードを格納し、担当者の役割は Party -&gt; partyRole に Trader を直接設定する</option>
+              <option value="Party -> businessUnit に Book 名称と Identifier（issuer + assignedIdentifier）を格納し、担当者は Party -> person（personId: EMPL 等）と personRole（personReference + role: Trader）で分離して登録する">Party -&gt; businessUnit に Book 名称と Identifier（issuer + assignedIdentifier）を格納し、担当者は Party -&gt; person（personId: EMPL 等）と personRole（personReference + role: Trader）で分離して登録する</option>
+              <option value="WorkflowStep -> workflowState -> partyCustomisedWorkflow にブック名とトレーダー名だけを入れ、Trade -> party 配下は LEI のみにする">WorkflowStep -&gt; workflowState -&gt; partyCustomisedWorkflow にブック名とトレーダー名だけを入れ、Trade -&gt; party 配下は LEI のみにする</option>
+              <option value="NaturalPerson に firstName のみを入力して personId を省略し、NaturalPersonRole の role に SalesTrader を設定する">NaturalPerson に firstName のみを入力して personId を省略し、NaturalPersonRole の role に SalesTrader を設定する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 2 -->
+        <div class="mapping-item"
+          data-answer="対外取引と内部取引を 2 本の独立した Trade とし、内部取引では同一 LEI を持つ 2 つの Party インスタンス（異なる businessUnit と @key:external）を Party1 / Party2 に割り当て、両取引の executionDetails -> packageReference（IdentifiedList）に両方の tradeIdentifier を含める"
+          data-explanation="<code>TradableProduct -&gt; counterparty</code> は <code>(2..2)</code> 必須です。同一法人間の内部取引でも 2 つの <code>Party</code> インスタンスで Sales Book と Trading Book を区別し、<code>Trade -&gt; condition PackageTrade</code>（<code>event-common-type.rosetta:L315-L317</code>）と <code>IdentifiedList -&gt; componentId (2..*)</code>（<code>base-staticdata-identifier-type.rosetta:L32</code>）を満たす形で連結します。">
+          <div class="mapping-prompt">
+            演習 2：Global Bank A における「対顧客 FX Forward（レート 150.25）」と「Sales Book &harr; Trading Book 間の内部カバー取引（レート 150.10）」の Back-to-Back 構造を表す正規設計は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="1 本の Trade の tradeLot を 2 つ作り、Lot 1 に顧客レート 150.25、Lot 2 に社内カバーレート 150.10 を格納して 1 取引に統合する">1 本の Trade の tradeLot を 2 つ作り、Lot 1 に顧客レート 150.25、Lot 2 に社内カバーレート 150.10 を格納して 1 取引に統合する</option>
+              <option value="内部取引は同一法人のため counterparty を Party1 の 1 件だけにし、packageReference の componentId には対外取引の ID のみ入れる">内部取引は同一法人のため counterparty を Party1 の 1 件だけにし、packageReference の componentId には対外取引の ID のみ入れる</option>
+              <option value="対外取引と内部取引を 2 本の独立した Trade とし、内部取引では同一 LEI を持つ 2 つの Party インスタンス（異なる businessUnit と @key:external）を Party1 / Party2 に割り当て、両取引の executionDetails -> packageReference（IdentifiedList）に両方の tradeIdentifier を含める">対外取引と内部取引を 2 本の独立した Trade とし、内部取引では同一 LEI を持つ 2 つの Party インスタンス（異なる businessUnit と @key:external）を Party1 / Party2 に割り当て、両取引の executionDetails -&gt; packageReference（IdentifiedList）に両方の tradeIdentifier を含める</option>
+              <option value="内部取引の partyRole に ClearingOrganization を設定し、Qualify_ClearedTrade として自動分類させる">内部取引の partyRole に ClearingOrganization を設定し、Qualify_ClearedTrade として自動分類させる</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 3 -->
+        <div class="mapping-item"
+          data-answer="対外顧客取引の法的契約（UTI・決済履歴）は維持したまま、社内 Back-to-Back 内部取引側で旧 Book 取引の解約と新 Book 取引の新規約定（または旧 Book ↔ 新 Book のオフセット内部取引）として表現する"
+          data-explanation="<code>Create_TermsChange</code>（<code>event-common-func.rosetta:L1021-L1047</code>）は <code>product</code>・<code>ancillaryParty</code>・<code>adjustment</code> しか更新できず <code>party -&gt; businessUnit</code> を書き換えられません。また対外取引に <code>Create_PartyChange</code> を使うと新 <code>tradeId</code> の発行と <code>transferHistory</code> のクリアが発生するため、同一法人内移管では内部取引の張替え／オフセットが整合的です。">
+          <div class="mapping-prompt">
+            演習 3：同一法人（Global Bank A、LEI 不変）内で、期近になった FX オプションを Exotic Book から Vanilla Book へ移管する際の、一次ソース制約に整合する設計は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="対外顧客取引に対して TermsChangeInstruction を実行し、product と一緒に party -> businessUnit を Vanilla Book へ書き換える">対外顧客取引に対して TermsChangeInstruction を実行し、product と一緒に party -&gt; businessUnit を Vanilla Book へ書き換える</option>
+              <option value="対外顧客取引に対して Split + PartyChange（intent: Novation）を実行し、対外顧客との UTI を新規採番して決済履歴もクリアする">対外顧客取引に対して Split + PartyChange（intent: Novation）を実行し、対外顧客との UTI を新規採番して決済履歴もクリアする</option>
+              <option value="対外顧客取引の WorkflowStep を action: Cancel で取り消した上で、別の契約として新規起票し直す">対外顧客取引の WorkflowStep を action: Cancel で取り消した上で、別の契約として新規起票し直す</option>
+              <option value="対外顧客取引の法的契約（UTI・決済履歴）は維持したまま、社内 Back-to-Back 内部取引側で旧 Book 取引の解約と新 Book 取引の新規約定（または旧 Book ↔ 新 Book のオフセット内部取引）として表現する">対外顧客取引の法的契約（UTI・決済履歴）は維持したまま、社内 Back-to-Back 内部取引側で旧 Book 取引の解約と新 Book 取引の新規約定（または旧 Book &harr; 新 Book のオフセット内部取引）として表現する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 4 -->
+        <div class="mapping-item"
+          data-answer="Street Side（EB ↔ PB）と Client Side（PB ↔ Fund）の 2 本の Trade とし、partyRole に PrimeBroker・ExecutingBroker・Beneficiary（または Client）を設定し、PB 口座には accountType: Client, accountBeneficiary: Fund, servicingParty: PB を設定する"
+          data-explanation="<code>PartyRoleEnum -&gt; PrimeBroker</code>（<code>base-staticdata-party-enum.rosetta:L102</code>）は CCP 清算なしで 2 者間に割り込む信用仲介機関を表し、<code>Beneficiary</code>（<code>L69</code>）には PB 経由のヘッジファンド事例が明記されています。<code>Account</code>（<code>base-staticdata-party-type.rosetta:L65-L79</code>）では <code>servicingParty</code> が口座管理機関（PB）、<code>accountBeneficiary</code> が受益者（Fund）です。">
+          <div class="mapping-prompt">
+            演習 4：Hedge Fund X が Executing Broker B と執行し Prime Broker P へ Give-up した FX Forward の、成立後データモデルとして正規の構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Street Side（EB ↔ PB）と Client Side（PB ↔ Fund）の 2 本の Trade とし、partyRole に PrimeBroker・ExecutingBroker・Beneficiary（または Client）を設定し、PB 口座には accountType: Client, accountBeneficiary: Fund, servicingParty: PB を設定する">Street Side（EB &harr; PB）と Client Side（PB &harr; Fund）の 2 本の Trade とし、partyRole に PrimeBroker・ExecutingBroker・Beneficiary（または Client）を設定し、PB 口座には accountType: Client, accountBeneficiary: Fund, servicingParty: PB を設定する</option>
+              <option value="EB ↔ Fund の 1 本の Trade のまま counterparty に PB を 3 人目として追加し、partyRole に ClearingOrganization を設定する">EB &harr; Fund の 1 本の Trade のまま counterparty に PB を 3 人目として追加し、partyRole に ClearingOrganization を設定する</option>
+              <option value="2 本の Trade ともに partyRole に ClearingOrganization を設定し、Account の servicingParty に Fund、accountBeneficiary に PB を設定する">2 本の Trade ともに partyRole に ClearingOrganization を設定し、Account の servicingParty に Fund、accountBeneficiary に PB を設定する</option>
+              <option value="PB は取引当事者ではないため、2 本とも ancillaryParty のみに PB を配置し、counterparty には入れない">PB は取引当事者ではないため、2 本とも ancillaryParty のみに PB を配置し、counterparty には入れない</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 5 -->
+        <div class="mapping-item"
+          data-answer="Split の 3 breakdown（Alpha 閉鎖＋Beta/Gamma への PartyChange）または 2 本同時 Execution で構築し、Qualify_GiveUp が存在しない前提で WorkflowStep -> workflowState に Give-up 承認状態を記録する"
+          data-explanation="現行の <code>event-qualification-func.rosetta</code> には <code>Qualify_GiveUp</code> が存在せず、<code>Qualify_ClearedTrade</code>（<code>L116-L137</code>）は <code>ClearingOrganization</code> 必須、<code>Qualify_Novation</code>（<code>L295-L312</code>）は <code>openTradeStates count = 1</code> 必須のため、1 本 &rarr; 2 本の PB Give-up にはいずれも合致しません。">
+          <div class="mapping-prompt">
+            演習 5：1 本の仮約定（Alpha）から Street Side（Beta）と Client Side（Gamma）の 2 本へ変換する 2 段階 FX PB Give-up のイベント設計および Qualification の扱いは？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="EventIntentEnum に GiveUp を設定すれば Qualify_GiveUp が自動的に True を返し eventQualifier に GiveUp が設定される">EventIntentEnum に GiveUp を設定すれば Qualify_GiveUp が自動的に True を返し eventQualifier に GiveUp が設定される</option>
+              <option value="EventIntentEnum -> Clearing と PartyRoleEnum -> ClearingOrganization を設定し、Qualify_ClearedTrade を流用して分類させる">EventIntentEnum -&gt; Clearing と PartyRoleEnum -&gt; ClearingOrganization を設定し、Qualify_ClearedTrade を流用して分類させる</option>
+              <option value="Split の 3 breakdown（Alpha 閉鎖＋Beta/Gamma への PartyChange）または 2 本同時 Execution で構築し、Qualify_GiveUp が存在しない前提で WorkflowStep -> workflowState に Give-up 承認状態を記録する">Split の 3 breakdown（Alpha 閉鎖＋Beta/Gamma への PartyChange）または 2 本同時 Execution で構築し、Qualify_GiveUp が存在しない前提で WorkflowStep -&gt; workflowState に Give-up 承認状態を記録する</option>
+              <option value="intent = Novation を設定すれば openTradeStates が 2 件であっても Qualify_Novation が True を返す">intent = Novation を設定すれば openTradeStates が 2 件であっても Qualify_Novation が True を返す</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 6: Retrieval Practice Quiz -->
+    <section>
+      <h2>6. 実践演習②：記憶定着 4 択クイズ（Retrieval Practice）</h2>
+      <p>
+        本文を見ずに、<code>BusinessUnit</code>・<code>NaturalPerson</code>・<code>Account</code>・<code>PackageTrade</code>・<code>Create_PartyChange</code> / <code>Create_TermsChange</code>・FX PB Give-up の一次ソース仕様を記憶から引き出して回答してください。
+      </p>
+
+      <div class="quiz-container">
+        <!-- Q1: Correct = index 2 (All 4 options = 27 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>NaturalPerson -&gt; condition NameOrIdChoice</code>（<code>base-staticdata-party-type.rosetta:L124-L125</code>）は <code>(firstName exists and surname exists) or personId exists</code> を要求し、<code>Party -&gt; account</code>（<code>L146</code>）の多重度は <code>(0..1)</code>（最大 1 件）です。また <code>NaturalPersonRoleEnum</code>（<code>base-staticdata-party-enum.rosetta:L31-L38</code>）には Sales 専用値は存在しません。">
+          <div class="quiz-q-title">
+            Q1. <code>Party</code> 配下の <code>NaturalPerson</code>・<code>NaturalPersonRole</code>・<code>Account</code> の一次ソース制約として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">自然人は名のみでも有効で当事者配下に口座を複数件持てる</button>
+            <button class="quiz-option-btn">自然人は生年月日が必須でありミドルネームと頭文字を併記</button>
+            <button class="quiz-option-btn">自然人は姓名か識別子が必要で当事者配下の口座は最大一件</button>
+            <button class="quiz-option-btn">自然人役割列挙型にはセールス専用値があり単数で指定する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q2: Correct = index 0 (All 4 options = 28 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="CDM には <code>Trade -&gt; book</code> 等の専用属性が存在しないため、<code>Party -&gt; businessUnit (0..*)</code>（<code>base-staticdata-party-type.rosetta:L90-L95, L143</code>）を主軸とし、勘定単位が一致する場合は <code>Account</code>（<code>AccountTypeEnum -&gt; House</code>）を併用します。<code>partyCustomisedWorkflow</code> は <code>WorkflowStep</code> 側にあり <code>TradeState</code> 単体には残りません。">
+          <div class="quiz-q-title">
+            Q2. フロントの「Book（トレーディングブック）」を CDM へマッピングする際の設計評価として一次ソースと整合するものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">専用属性は無いため組織単位を主軸とし用途に応じ口座を併用</button>
+            <button class="quiz-option-btn">取引型直下の専用ブック属性へ必須コードとして直接格納する</button>
+            <button class="quiz-option-btn">ワークフロー独自属性へ入れれば取引状態単体でも常時参照可</button>
+            <button class="quiz-option-btn">担保ポートフォリオ識別子欄へ社内ブック名を入れるのが正規</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q3: Correct = index 3 (All 4 options = 28 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="<code>IdentifiedList</code>（<code>base-staticdata-identifier-type.rosetta:L28-L33</code>）は <code>componentId Identifier (2..*)</code> を要求し、<code>Trade -&gt; condition PackageTrade</code>（<code>event-common-type.rosetta:L315-L317</code>）は <code>packageReference -&gt; componentId -&gt; assignedIdentifier contains tradeIdentifier -&gt; assignedIdentifier</code> を要求します。">
+          <div class="quiz-q-title">
+            Q3. Sales–Trading 間の Back-to-Back 内部取引を 2 本の <code>Trade</code> で表現し <code>packageReference</code> で紐づける際の一次ソース制約はどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">構成取引識別子の件数は一件以上とし自取引の番号は除外する</button>
+            <button class="quiz-option-btn">同一法人間の内部取引では相手方配列を一件だけに省略できる</button>
+            <button class="quiz-option-btn">非報告の内部取引では自社へ報告当事者ロールを必ず付与する</button>
+            <button class="quiz-option-btn">構成取引は二件以上とし自取引の割当識別子を必ず内包させる</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q4: Correct = index 1 (All 4 options = 28 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>Create_TermsChange</code>（<code>event-common-func.rosetta:L1021-L1047</code>）が更新するのは <code>product</code>・<code>ancillaryParty</code>・<code>adjustment</code> のみで、<code>party</code>（配下の <code>businessUnit</code> 等）は対象外です。一方 <code>Create_PartyChange</code>（<code>L897-L958</code>）は新しい <code>tradeId (1..*)</code> が必須で、過去の <code>transferHistory</code> を <code>EmptyTransferHistory()</code> でクリアします。">
+          <div class="quiz-q-title">
+            Q4. 既存取引のブック移管（Book Transfer）における <code>Create_TermsChange</code> と <code>Create_PartyChange</code> の挙動として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">条件変更関数は組織単位や口座を直接書き換える機能を備える</button>
+            <button class="quiz-option-btn">条件変更関数は当事者組織を変えず変更関数は新識別子が必須</button>
+            <button class="quiz-option-btn">当事者変更関数を使えば元の取引識別子と決済履歴を保持する</button>
+            <button class="quiz-option-btn">別法人への移管であっても分割命令を使わず単一命令で処理可</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q5: Correct = index 0 (All 4 options = 28 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>event-qualification-func.rosetta</code> には <code>Qualify_GiveUp</code> が存在しません。また <code>Qualify_ClearedTrade</code>（<code>L116-L137</code>）は <code>ClearingOrganization</code> 必須、<code>Qualify_Novation</code>（<code>L295-L312</code>）は <code>openTradeStates count = 1</code> 必須であるため、1 本 &rarr; 2 本の FX PB Give-up はいずれにも該当しません。">
+          <div class="quiz-q-title">
+            Q5. FX プライム・ブローカレッジの Give-up（1 本の仮約定から EB–PB と PB–Client の 2 本へ分割）に対する CDM Qualification の仕様として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">専用判定関数は無く清算判定にも更改判定にも該当しない仕様</button>
+            <button class="quiz-option-btn">専用判定関数が存在し意図列挙型のギブアップ値を必須とする</button>
+            <button class="quiz-option-btn">二本へ分割されるため中央清算の判定関数がそのまま真を返す</button>
+            <button class="quiz-option-btn">有効取引が二件となるため全額更改判定関数が自動で真となる</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer: Primary Source Recommendation & Agent Reminder -->
+    <footer class="lesson-footer">
+      <div class="callout">
+        <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>当事者・組織・自然人・口座・ロールの型定義と列挙型</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/base-staticdata-party-type.rosetta</code>（<code>PartyReferencePayerReceiver</code> L38-L46、<code>RelatedParty</code> L57-L63、<code>Account</code> L65-L79、<code>BusinessUnit</code> L90-L95、<code>NaturalPerson</code> L110-L128、<code>NaturalPersonRole</code> L130-L135、<code>Party</code> L137-L147、<code>PersonIdentifier</code> L161-L167、<code>PartyRole</code> L169-L175）、<code>base-staticdata-party-enum.rosetta</code>（<code>AccountTypeEnum</code> L26-L29、<code>NaturalPersonRoleEnum</code> L31-L38、<code>PersonIdentifierTypeEnum</code> L40-L50、<code>PartyRoleEnum</code> L62-L118：特に <code>Beneficiary</code> L69・<code>BookingParty</code> L70・<code>ClearingOrganization</code> L78・<code>ExecutingBroker</code> L92・<code>PrimeBroker</code> L102）、<code>base-staticdata-party-func.rosetta</code>（<code>ReplaceParty</code> L26-L36）
+          </li>
+          <li>
+            <strong>パッケージ識別子・取引イベント・ワークフロー属性</strong>：<code>base-staticdata-identifier-type.rosetta</code>（<code>Identifier</code> L14-L26、<code>IdentifiedList</code> L28-L33）、<code>event-common-type.rosetta</code>（<code>SplitInstruction</code> L188-L190、<code>PartyChangeInstruction</code> L192-L196、<code>Trade</code> / <code>condition PackageTrade</code> L295-L317、<code>ExecutionDetails</code> L492-L501）、<code>event-workflow-type.rosetta</code>（<code>CustomisedWorkflow</code> L24-L27、<code>WorkflowStep -&gt; account / workflowState</code> L53-L56、<code>EventInstruction -&gt; packageInformation</code> L79、<code>WorkflowState</code> L92-L97、<code>PartyCustomisedWorkflow</code> L121-L128）
+          </li>
+          <li>
+            <strong>状態遷移関数・Qualification・FpML 変換・検証済み JSON</strong>：<code>event-common-func.rosetta</code>（<code>Create_Split</code> L887-L895、<code>Create_PartyChange</code> L897-L958、<code>Create_TermsChange</code> L1021-L1047）、<code>event-qualification-func.rosetta</code>（<code>Qualify_Allocation</code> L53-L74、<code>Qualify_ClearedTrade</code> L116-L137、<code>Qualify_Execution</code> L185-L196、<code>Qualify_Novation</code> L295-L312）、<code>ingest-fpml-confirmation-party-func.rosetta</code>（<code>MapParty</code> L384-L409、<code>MapBusinessUnit</code> L441-L456、<code>MapNaturalPersonRoleList</code> L589-L639、<code>MapRelatedPartyToPartyRole</code> L695-L714）、検証済み JSON <code>common-domain-model/rosetta-source/src/main/resources/functions/business-event/clearing/clearing-func-input.json</code>・<code>novation/full-novation-func-input.json</code>・<code>allocation/allocation-func-input.json</code>
+          </li>
+        </ul>
+      </div>
+
+      <div class="callout callout-mission">
+        <div class="callout-title">💬 講師（エージェント）への質問・次のステップ</div>
+        <p style="margin-bottom: 0;">
+          今回の内容（自社 Book 階層コードの <code>BusinessUnit</code> マッピング、Sales–Trading 間の内部マージン表現、匿名 Give-up における <code>Party</code> 情報制御など）について疑問点や実務データの設計相談があれば、いつでもチャットで質問してください。<br />
+          理解が固まったら、次は <strong>Phase 6・Lesson 0017（付帯手数料・キャッシュフロー・決済ネッティングと約定前後ワークフロー：<code>FeeTypeEnum</code>、<code>CashPrice</code> vs <code>Transfer</code>、<code>StandardSettlementStyleEnum</code> / <code>Netted</code> / PvP、<code>CreditLimitInformation</code>、<code>WorkflowStatusEnum</code>、<code>Reallocation</code>、訂正/取消 vs 条件変更）</strong> へ進みましょう。
+        </p>
+      </div>
+
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>
