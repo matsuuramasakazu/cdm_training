@@ -21,6 +21,11 @@
   - `PrimitiveInstruction` と `Create_TradeState` の11段階実行順序、約定・契約成立（`Execution` + `ContractFormation`）、増額・一部/全解約（`QuantityChange`）、更改・配分・清算（`Split` + `PartyChange`）、および FX 個別イベント（物理受渡決済、Fixing Reset、オプション権利行使など）
 - **法的契約・担保管理**
   - ISDA Master Agreement / Credit Support Annex (CSA)・CSD、`LegalAgreement` / `AgreementEvent`、`EligibleCollateralCriteria`（AND/OR/NOT 論理木・ヘアカット・集中限度）、`Collateral` / `CollateralPortfolio` / `MarginCall*`・標準スケジュール IM との接続
+- **フロント Booking システム実務・ポートフォリオ応用**
+  - フロント組織・ブック・担当者・口座（`BusinessUnit` / `NaturalPerson` / `Account` / `BookingParty`）と内部取引（Sales–Trading Back-to-Back・ブック移管）・FX PB Give-up
+  - 付帯手数料（`FeeTypeEnum`・`CashPrice` vs `Transfer`）、決済ネッティング（`StandardSettlementStyleEnum`・`Netted`・PvP）、約定前後ワークフロー（`CreditLimitInformation`・`WorkflowStatusEnum`・`Reallocation`・訂正/取消 vs 条件変更）
+  - ポートフォリオ・ポジション集約（`PortfolioState`・`AggregationParameters`・`CounterpartyPosition`）、日次時価評価（`ValuationInstruction` / `valuationHistory` / `FxMarkToMarket`）、取引圧縮・リバランシング（`Qualify_Compression` / `Qualify_PortfolioRebalancing`）
+  - 契約内蔵の早期終了・延長条項（`TerminationProvision`）と FX 実務商品（Window Forward / FX Digital / TARF 等）の CDM 拡張境界設計
 
 ---
 
@@ -86,6 +91,10 @@
 | **Phase 4** | [`lessons/0013-fx-asian-barrier-gap-lifecycle.html`](./lessons/0013-fx-asian-barrier-gap-lifecycle.html) | 為替オプション② アジアン・バリア・ギャップのライフサイクル（複数回観測 Reset・Knock-out / Knock-in 遷移・ギャップ K2 判定と K1 行使） | 公開中 |
 | **Phase 4** | [`lessons/0014-synthetic-multi-forward-lifecycle.html`](./lessons/0014-synthetic-multi-forward-lifecycle.html) | シンセティック・マルチフォワードのライフサイクル（3設計パターンの期日別行使・対向レッグ消滅・残高管理の比較） | 公開中 |
 | **Phase 5** | [`lessons/0015-legal-agreement-csa-and-collateral.html`](./lessons/0015-legal-agreement-csa-and-collateral.html) | ISDA Master Agreement / CSA（`LegalAgreement`）・適格担保（`EligibleCollateralCriteria`）・担保プロセス（`Collateral` / `MarginCall*`） | 公開中 |
+| **Phase 6** | `lessons/0016-front-booking-context-internal-and-giveup.html` | フロント Booking コンテキスト（`BusinessUnit` / `NaturalPerson` / `Account` / Book 設計）・内部取引（Back-to-Back / ブック移管）・FX PB Give-up | 作成予定 |
+| **Phase 6** | `lessons/0017-fees-settlement-netting-and-pretrade-workflow.html` | 付帯手数料（`FeeTypeEnum` / `CashPrice`）・決済ネッティング（`Netted` / PvP）・約定前後ワークフロー（`CreditLimitInformation` / `WorkflowStatusEnum` / `Reallocation` / 訂正 vs 条件変更） | 作成予定 |
+| **Phase 6** | `lessons/0018-portfolio-position-valuation-and-compression.html` | ポートフォリオ・ポジション集約（`PortfolioState` / `CounterpartyPosition`）・日次時価評価（`Valuation` / `valuationHistory`）・コンプレッション（`Qualify_Compression` / `PortfolioRebalancing`） | 作成予定 |
+| **Phase 6** | `lessons/0019-termination-provisions-and-fx-extension-boundaries.html` | 契約内蔵の終了/延長条項（`TerminationProvision`）と FX 実務商品（Window Forward / FX Digital / TARF 等）の CDM 拡張境界設計 | 作成予定 |
 
 ---
 

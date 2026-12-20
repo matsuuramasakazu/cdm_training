@@ -136,7 +136,7 @@
       <div class="lesson-meta">Course Index · FINOS CDM FX Derivatives &amp; Collateral</div>
       <h1>FINOS CDM 為替系取引データ設計カリキュラム</h1>
       <p class="lesson-subtitle">
-        金融取引・契約の実務データ（為替デリバティブおよびISDA/CSA・担保）を、CDMの一次ソース（<code>common-domain-model/rosetta-source</code>）の型・属性・制約（<code>condition</code>）に基づいて正確に読み解き、データマッピング・設計・レビューを独力で遂行するためのトップダウン学習コース（全5フェーズ・15レッスン）です。
+        金融取引・契約の実務データ（為替デリバティブおよびISDA/CSA・担保・フロント Booking 運用）を、CDMの一次ソース（<code>common-domain-model/rosetta-source</code>）の型・属性・制約（<code>condition</code>）に基づいて正確に読み解き、データマッピング・設計・レビューを独力で遂行するためのトップダウン学習コース（全6フェーズ・19レッスン）です。
       </p>
     </header>
 
@@ -562,6 +562,88 @@
             <code>MarginCall*</code>
           </div>
         </a>
+      </div>
+    </section>
+
+    <!-- Phase 6 -->
+    <section class="phase-section">
+      <h2>Phase 6: フロント Booking システム実務・ポートフォリオ応用</h2>
+      <div class="lesson-grid">
+        <div class="lesson-card upcoming">
+          <div>
+            <div class="card-header-row">
+              <span class="card-num">LESSON 0016</span>
+              <span class="status-pill planned">作成予定</span>
+            </div>
+            <h3 class="card-title">フロント Booking コンテキスト・内部取引・Give-up</h3>
+            <p class="card-desc">
+              <code>BusinessUnit</code>・<code>NaturalPerson</code> / <code>NaturalPersonRole</code>・<code>Account</code>・<code>BookingParty</code> / <code>PrimeBroker</code> によるフロント帰属管理、Book マッピング設計、Sales–Trading 間の内部取引（Back-to-Back）・ブック移管、および FX プライム・ブローカレッジ（Give-up）の表現を整理。
+            </p>
+          </div>
+          <div class="card-tags">
+            <code>BusinessUnit</code>
+            <code>NaturalPerson</code>
+            <code>BookingParty</code>
+            <code>PrimeBroker</code>
+          </div>
+        </div>
+
+        <div class="lesson-card upcoming">
+          <div>
+            <div class="card-header-row">
+              <span class="card-num">LESSON 0017</span>
+              <span class="status-pill planned">作成予定</span>
+            </div>
+            <h3 class="card-title">付帯手数料・キャッシュフロー・決済ネッティングと約定前後ワークフロー</h3>
+            <p class="card-desc">
+              <code>FeeTypeEnum</code>・<code>CashPrice</code> vs <code>Transfer</code> による解約料・更改料・ブローカー手数料、<code>StandardSettlementStyleEnum</code> / <code>Netted</code> / PvP による決済ネッティング、および <code>CreditLimitInformation</code>・<code>WorkflowStatusEnum</code>・<code>Reallocation</code>・訂正/取消 vs 条件変更の使い分けを整理。
+            </p>
+          </div>
+          <div class="card-tags">
+            <code>FeeTypeEnum</code>
+            <code>StandardSettlementStyleEnum</code>
+            <code>CreditLimitInformation</code>
+            <code>Reallocation</code>
+          </div>
+        </div>
+
+        <div class="lesson-card upcoming">
+          <div>
+            <div class="card-header-row">
+              <span class="card-num">LESSON 0018</span>
+              <span class="status-pill planned">作成予定</span>
+            </div>
+            <h3 class="card-title">ポートフォリオ・ポジション集約・日次時価評価・コンプレッション</h3>
+            <p class="card-desc">
+              <code>ValuationInstruction</code> / <code>Create_Valuation</code> / <code>valuationHistory</code> と <code>FxMarkToMarket</code> による日次時価評価・Delta 更新、<code>Qualify_Compression</code> / <code>Qualify_PortfolioRebalancing</code> による多対一イベント、および <code>PortfolioState</code> / <code>AggregationParameters</code> / <code>CounterpartyPosition</code> を整理。
+            </p>
+          </div>
+          <div class="card-tags">
+            <code>ValuationInstruction</code>
+            <code>Qualify_Compression</code>
+            <code>PortfolioState</code>
+            <code>CounterpartyPosition</code>
+          </div>
+        </div>
+
+        <div class="lesson-card upcoming">
+          <div>
+            <div class="card-header-row">
+              <span class="card-num">LESSON 0019</span>
+              <span class="status-pill planned">作成予定</span>
+            </div>
+            <h3 class="card-title">契約内蔵終了/延長条項と FX 実務商品の CDM 拡張境界</h3>
+            <p class="card-desc">
+              <code>EconomicTerms -&gt; terminationProvision</code>（<code>EarlyTerminationProvision</code> / <code>CancelableProvision</code> / <code>ExtendibleProvision</code>）と行使イベント、および Window Forward・FX Digital・TARF 等の実務商品における <code>nonStandardisedTerms</code> と自社拡張の設計境界を整理。
+            </p>
+          </div>
+          <div class="card-tags">
+            <code>TerminationProvision</code>
+            <code>EarlyTerminationProvision</code>
+            <code>nonStandardisedTerms</code>
+            <code>Extension Boundary</code>
+          </div>
+        </div>
       </div>
     </section>
 

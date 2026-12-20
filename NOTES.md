@@ -10,7 +10,7 @@
 - すべての解説・図解・演習には根拠となる `.rosetta` ファイル名・型名・行番号を明記する。
 - `common-domain-model/docs/` 等の二次資料を参照する際は必ず `.rosetta` で裏付けを取り、もし `docs/` 側に古い記述や不整合があれば **「※ドキュメントとの差分・注意点」** として明示する。
 
-## 3. カリキュラム全体マップ（全5フェーズ・15レッスン）
+## 3. カリキュラム全体マップ（全6フェーズ・19レッスン）
 - **Phase 1: 全体鳥瞰と `.rosetta` 読解の基礎（コア構造：Event & TradeState）**
   - Lesson 0001: 為替取引で掴むCDMの全体鳥瞰図（`WorkflowStep` → `BusinessEvent` → `TradeState` → `Trade` → `Product`）と `.rosetta` 最小文法
 - **Phase 2: 為替取引で紐解く `Trade` と `PriceQuantity` の仕組み（Base & Observable）**
@@ -31,6 +31,11 @@
   - Lesson 0014: シンセティック・マルチフォワードのライフサイクル（単一 `Trade` 複数 `OptionPayout` / `CalculationSchedule` / `packageReference` の各設計パターンにおける期日別一部行使 Partial Exercise、同一期日 Call/Put ペアの一方行使と対向レッグの権利消滅 Expiry、残高・決済管理の比較）
 - **Phase 5: 担保管理・法的契約（LegalAgreement & Collateral）**
   - Lesson 0015: ISDA Master Agreement / CSA（`LegalAgreement`）と適格担保（`EligibleCollateralCriteria`）・担保プロセス（`Collateral`）
+- **Phase 6: フロント Booking システム実務・ポートフォリオ応用**
+  - Lesson 0016: フロント Booking コンテキスト・内部取引・Give-up（`BusinessUnit`, `NaturalPerson` / `NaturalPersonRole`, `Account`, `BookingParty` / `PrimeBroker`, Book マッピング設計, Sales–Trading Back-to-Back, ブック移管, FX PB Give-up）
+  - Lesson 0017: 付帯手数料・キャッシュフロー・決済ネッティングと約定前後ワークフロー（`FeeTypeEnum`, `CashPrice` vs `Transfer`, `StandardSettlementStyleEnum` / `Netted` / PvP, `CreditLimitInformation`, `WorkflowStatusEnum`, `Reallocation`, `Correct`/`Cancel` vs `Renegotiation`）
+  - Lesson 0018: ポートフォリオ・ポジション集約・日次時価評価・コンプレッション（`ValuationInstruction` / `Create_Valuation` / `valuationHistory`, `FxMarkToMarket`, `Qualify_Compression`, `Qualify_PortfolioRebalancing`, `PortfolioState` / `AggregationParameters` / `CounterpartyPosition`）
+  - Lesson 0019: 契約内蔵終了/延長条項と FX 実務商品の CDM 拡張境界（`TerminationProvision`：`EarlyTerminationProvision` / `CancelableProvision` / `ExtendibleProvision`, Window Forward / FX Digital / TARF における `nonStandardisedTerms` と拡張設計ガイドライン）
 
 ## 4. インタラクティブ教材の設計規約
 - `./assets/style.css` と `./assets/cdm-learning.js` を全レッスン・リファレンスで共有する。
