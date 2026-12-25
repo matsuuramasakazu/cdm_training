@@ -33,9 +33,9 @@
   - Lesson 0015: ISDA Master Agreement / CSA（`LegalAgreement`）と適格担保（`EligibleCollateralCriteria`）・担保プロセス（`Collateral`）
 - **Phase 6: フロント Booking システム実務・ポートフォリオ応用**
   - Lesson 0016: フロント Booking コンテキスト・内部取引・Give-up（`BusinessUnit`, `NaturalPerson` / `NaturalPersonRole`, `Account`, `BookingParty` / `PrimeBroker`, Book マッピング設計, Sales–Trading Back-to-Back, ブック移管, FX PB Give-up）
-  - Lesson 0017: 付帯手数料・キャッシュフロー・決済ネッティングと約定前後ワークフロー（`FeeTypeEnum`, `CashPrice` vs `Transfer`, `StandardSettlementStyleEnum` / `Netted` / PvP, `CreditLimitInformation`, `WorkflowStatusEnum`, `Reallocation`, `Correct`/`Cancel` vs `Renegotiation`）
+  - Lesson 0017: 付帯手数料・キャッシュフロー・決済ネッティングと約定前後ワークフロー（`UnscheduledTransferEnum` / `PriceSchedule`（旧 `FeeTypeEnum` / `CashPrice` 廃止差分含む）, `StandardSettlementStyleEnum` / `Netted` / PvP / `PairOff`, `CreditLimitInformation`, `WorkflowStatusEnum`, `Reallocation`, `Correct`/`Cancel` vs `Renegotiation`）
   - Lesson 0018: ポートフォリオ・ポジション集約・日次時価評価・コンプレッション（`ValuationInstruction` / `Create_Valuation` / `valuationHistory`, `FxMarkToMarket`, `Qualify_Compression`, `Qualify_PortfolioRebalancing`, `PortfolioState` / `AggregationParameters` / `CounterpartyPosition`）
-  - Lesson 0019: 契約内蔵終了/延長条項と FX 実務商品の CDM 拡張境界（`TerminationProvision`：`EarlyTerminationProvision` / `CancelableProvision` / `ExtendibleProvision`, Window Forward / FX Digital / TARF における `nonStandardisedTerms` と拡張設計ガイドライン）
+  - Lesson 0019: 早期終了・解約・延長条項（組込条項）と FX 実務商品の CDM 拡張境界（`TerminationProvision`：`EarlyTerminationProvision` / `CancelableProvision` / `ExtendibleProvision`, Window Forward / FX Digital / TARF における `nonStandardisedTerms` と拡張設計ガイドライン）
 
 ## 4. インタラクティブ教材の設計規約
 - `./assets/style.css` と `./assets/cdm-learning.js` を全レッスン・リファレンスで共有する。

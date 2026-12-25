@@ -1,0 +1,1552 @@
+{
+  "@model" : "cdm",
+  "@type" : "cdm.event.workflow.WorkflowStep",
+  "@version" : "0.0.0.master-SNAPSHOT",
+  "@key:external" : "ws-case-a-20261221-001",
+  "businessEvent" : {
+    "eventDate" : "2026-12-21",
+    "effectiveDate" : "2026-12-21",
+    "packageInformation" : {
+      "@key:external" : "pkg-20261221-001",
+      "listId" : {
+        "issuer" : {
+          "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+          "@data" : "549300BANKA000000001"
+        },
+        "assignedIdentifier" : [ {
+          "identifier" : {
+            "@scheme" : "urn:bankA:package-id",
+            "@data" : "PKG-20261221-001"
+          },
+          "version" : 1
+        } ]
+      },
+      "componentId" : [ {
+        "issuer" : {
+          "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+          "@data" : "549300BANKA000000001"
+        },
+        "assignedIdentifier" : [ {
+          "identifier" : {
+            "@scheme" : "urn:bankA:trade-id",
+            "@data" : "EXT-20261221-001"
+          },
+          "version" : 1
+        } ]
+      }, {
+        "issuer" : {
+          "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+          "@data" : "549300BANKA000000001"
+        },
+        "assignedIdentifier" : [ {
+          "identifier" : {
+            "@scheme" : "urn:bankA:trade-id",
+            "@data" : "INT-20261221-001"
+          },
+          "version" : 1
+        } ]
+      } ]
+    },
+    "instruction" : [ {
+      "primitiveInstruction" : {
+        "execution" : {
+          "product" : {
+            "taxonomy" : [ {
+              "primaryAssetClass" : {
+                "@data" : "ForeignExchange"
+              }
+            }, {
+              "source" : "ISDA",
+              "value" : {
+                "name" : {
+                  "@data" : "ForeignExchange_Spot_Forward"
+                }
+              },
+              "calculated" : true
+            } ],
+            "economicTerms" : {
+              "payout" : [ {
+                "@type" : "cdm.product.template.SettlementPayout",
+                "payerReceiver" : {
+                  "payer" : "Party2",
+                  "receiver" : "Party1"
+                },
+                "priceQuantity" : {
+                  "quantitySchedule" : {
+                    "@ref:scoped" : "ext-quantity-1"
+                  },
+                  "priceSchedule" : [ {
+                    "@ref:scoped" : "ext-price-1"
+                  } ]
+                },
+                "settlementTerms" : {
+                  "settlementType" : "Physical",
+                  "transferSettlementType" : "PaymentVersusPayment",
+                  "settlementDate" : {
+                    "valueDate" : "2027-03-23"
+                  }
+                },
+                "underlier" : {
+                  "@type" : "cdm.observable.asset.Observable",
+                  "@ref:scoped" : "ext-observable-1"
+                }
+              } ]
+            }
+          },
+          "priceQuantity" : [ {
+            "price" : [ {
+              "@key:scoped" : "ext-price-1",
+              "value" : 150.25,
+              "unit" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "JPY"
+                }
+              },
+              "perUnitOf" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "USD"
+                }
+              },
+              "priceType" : "ExchangeRate",
+              "composite" : {
+                "baseValue" : 151.15,
+                "operand" : 0.90,
+                "arithmeticOperator" : "Subtract",
+                "operandType" : "ForwardPoint"
+              },
+              "derivedQuantity" : {
+                "value" : 1502500000,
+                "unit" : {
+                  "currency" : {
+                    "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                    "@data" : "JPY"
+                  }
+                }
+              }
+            } ],
+            "quantity" : {
+              "@key:scoped" : "ext-quantity-1",
+              "value" : 10000000,
+              "unit" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "USD"
+                }
+              }
+            },
+            "observable" : {
+              "@key:scoped" : "ext-observable-1",
+              "@data" : {
+                "@type" : "cdm.base.staticdata.asset.common.Cash",
+                "identifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                    "@data" : "USD"
+                  },
+                  "identifierType" : "CurrencyCode"
+                } ],
+                "assetType" : "Cash"
+              }
+            }
+          } ],
+          "counterparty" : [ {
+            "role" : "Party1",
+            "partyReference" : {
+              "@ref:external" : "corpC"
+            }
+          }, {
+            "role" : "Party2",
+            "partyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            }
+          } ],
+          "parties" : [ {
+            "@key:external" : "corpC",
+            "partyId" : [ {
+              "identifier" : {
+                "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                "@data" : "549300CORPC000000009"
+              },
+              "identifierType" : "LEI"
+            } ],
+            "name" : {
+              "@data" : "Corp C"
+            }
+          }, {
+            "@key:external" : "bankA-fx-sales",
+            "partyId" : [ {
+              "identifier" : {
+                "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                "@data" : "549300BANKA000000001"
+              },
+              "identifierType" : "LEI"
+            } ],
+            "name" : {
+              "@data" : "Global Bank A"
+            },
+            "businessUnit" : [ {
+              "@key:external" : "bu-fx-sales-tyo",
+              "name" : "FX-SALES-TYO",
+              "identifier" : {
+                "issuer" : {
+                  "@scheme" : "urn:bankA:org-hierarchy",
+                  "@data" : "BANKA-BOOK-MASTER"
+                },
+                "assignedIdentifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:trading-book-code",
+                    "@data" : "BK-TYO-FXSLS-01"
+                  }
+                } ]
+              }
+            } ],
+            "person" : [ {
+              "@key:external" : "person-ktanaka",
+              "personId" : [ {
+                "@data" : {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:employee-id",
+                    "@data" : "EMP-2018"
+                  },
+                  "identifierType" : "EMPL"
+                }
+              } ],
+              "firstName" : "Kenji",
+              "surname" : "Tanaka"
+            } ],
+            "personRole" : [ {
+              "personReference" : {
+                "@ref:external" : "person-ktanaka"
+              },
+              "role" : [ {
+                "@scheme" : "urn:bankA:person-role",
+                "@data" : "Broker"
+              } ]
+            } ],
+            "account" : {
+              "@key:external" : "acc-house-fxsls01",
+              "accountNumber" : {
+                "@scheme" : "urn:bankA:house-account",
+                "@data" : "ACC-HOUSE-FXSLS01"
+              },
+              "accountName" : {
+                "@data" : "Tokyo FX Sales House Account"
+              },
+              "accountType" : {
+                "@data" : "House"
+              }
+            }
+          } ],
+          "partyRoles" : [ {
+            "partyReference" : {
+              "@ref:external" : "corpC"
+            },
+            "role" : "Buyer",
+            "ownershipPartyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            }
+          }, {
+            "partyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            },
+            "role" : "Seller",
+            "ownershipPartyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            }
+          }, {
+            "partyReference" : {
+              "@ref:external" : "corpC"
+            },
+            "role" : "Client",
+            "ownershipPartyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            }
+          }, {
+            "partyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            },
+            "role" : "ReportingParty",
+            "ownershipPartyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            }
+          }, {
+            "partyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            },
+            "role" : "ExecutingEntity",
+            "ownershipPartyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            }
+          } ],
+          "executionDetails" : {
+            "executionType" : "OffFacility",
+            "packageReference" : {
+              "listId" : {
+                "issuer" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                  "@data" : "549300BANKA000000001"
+                },
+                "assignedIdentifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:package-id",
+                    "@data" : "PKG-20261221-001"
+                  },
+                  "version" : 1
+                } ]
+              },
+              "componentId" : [ {
+                "issuer" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                  "@data" : "549300BANKA000000001"
+                },
+                "assignedIdentifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:trade-id",
+                    "@data" : "EXT-20261221-001"
+                  },
+                  "version" : 1
+                } ]
+              }, {
+                "issuer" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                  "@data" : "549300BANKA000000001"
+                },
+                "assignedIdentifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:trade-id",
+                    "@data" : "INT-20261221-001"
+                  },
+                  "version" : 1
+                } ]
+              } ]
+            }
+          },
+          "tradeDate" : {
+            "@data" : "2026-12-21"
+          },
+          "tradeIdentifier" : [ {
+            "issuer" : {
+              "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+              "@data" : "549300BANKA000000001"
+            },
+            "assignedIdentifier" : [ {
+              "identifier" : {
+                "@scheme" : "urn:bankA:trade-id",
+                "@data" : "EXT-20261221-001"
+              },
+              "version" : 1
+            } ]
+          } ]
+        }
+      }
+    }, {
+      "primitiveInstruction" : {
+        "execution" : {
+          "product" : {
+            "taxonomy" : [ {
+              "primaryAssetClass" : {
+                "@data" : "ForeignExchange"
+              }
+            }, {
+              "source" : "ISDA",
+              "value" : {
+                "name" : {
+                  "@data" : "ForeignExchange_Spot_Forward"
+                }
+              },
+              "calculated" : true
+            } ],
+            "economicTerms" : {
+              "payout" : [ {
+                "@type" : "cdm.product.template.SettlementPayout",
+                "payerReceiver" : {
+                  "payer" : "Party2",
+                  "receiver" : "Party1"
+                },
+                "priceQuantity" : {
+                  "quantitySchedule" : {
+                    "@ref:scoped" : "int-quantity-1"
+                  },
+                  "priceSchedule" : [ {
+                    "@ref:scoped" : "int-price-1"
+                  } ]
+                },
+                "settlementTerms" : {
+                  "settlementType" : "Physical",
+                  "transferSettlementType" : "PaymentVersusPayment",
+                  "settlementDate" : {
+                    "valueDate" : "2027-03-23"
+                  }
+                },
+                "underlier" : {
+                  "@type" : "cdm.observable.asset.Observable",
+                  "@ref:scoped" : "int-observable-1"
+                }
+              } ]
+            }
+          },
+          "priceQuantity" : [ {
+            "price" : [ {
+              "@key:scoped" : "int-price-1",
+              "value" : 150.10,
+              "unit" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "JPY"
+                }
+              },
+              "perUnitOf" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "USD"
+                }
+              },
+              "priceType" : "ExchangeRate",
+              "composite" : {
+                "baseValue" : 151.00,
+                "operand" : 0.90,
+                "arithmeticOperator" : "Subtract",
+                "operandType" : "ForwardPoint"
+              },
+              "derivedQuantity" : {
+                "value" : 1501000000,
+                "unit" : {
+                  "currency" : {
+                    "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                    "@data" : "JPY"
+                  }
+                }
+              }
+            } ],
+            "quantity" : {
+              "@key:scoped" : "int-quantity-1",
+              "value" : 10000000,
+              "unit" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "USD"
+                }
+              }
+            },
+            "observable" : {
+              "@key:scoped" : "int-observable-1",
+              "@data" : {
+                "@type" : "cdm.base.staticdata.asset.common.Cash",
+                "identifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                    "@data" : "USD"
+                  },
+                  "identifierType" : "CurrencyCode"
+                } ],
+                "assetType" : "Cash"
+              }
+            }
+          } ],
+          "counterparty" : [ {
+            "role" : "Party1",
+            "partyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            }
+          }, {
+            "role" : "Party2",
+            "partyReference" : {
+              "@ref:external" : "bankA-fx-risk"
+            }
+          } ],
+          "parties" : [ {
+            "@key:external" : "bankA-fx-sales",
+            "partyId" : [ {
+              "identifier" : {
+                "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                "@data" : "549300BANKA000000001"
+              },
+              "identifierType" : "LEI"
+            } ],
+            "name" : {
+              "@data" : "Global Bank A"
+            },
+            "businessUnit" : [ {
+              "@key:external" : "bu-fx-sales-tyo",
+              "name" : "FX-SALES-TYO",
+              "identifier" : {
+                "issuer" : {
+                  "@scheme" : "urn:bankA:org-hierarchy",
+                  "@data" : "BANKA-BOOK-MASTER"
+                },
+                "assignedIdentifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:trading-book-code",
+                    "@data" : "BK-TYO-FXSLS-01"
+                  }
+                } ]
+              }
+            } ],
+            "person" : [ {
+              "@key:external" : "person-ktanaka",
+              "personId" : [ {
+                "@data" : {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:employee-id",
+                    "@data" : "EMP-2018"
+                  },
+                  "identifierType" : "EMPL"
+                }
+              } ],
+              "firstName" : "Kenji",
+              "surname" : "Tanaka"
+            } ],
+            "personRole" : [ {
+              "personReference" : {
+                "@ref:external" : "person-ktanaka"
+              },
+              "role" : [ {
+                "@scheme" : "urn:bankA:person-role",
+                "@data" : "Broker"
+              } ]
+            } ],
+            "account" : {
+              "@key:external" : "acc-house-fxsls01",
+              "accountNumber" : {
+                "@scheme" : "urn:bankA:house-account",
+                "@data" : "ACC-HOUSE-FXSLS01"
+              },
+              "accountName" : {
+                "@data" : "Tokyo FX Sales House Account"
+              },
+              "accountType" : {
+                "@data" : "House"
+              }
+            }
+          }, {
+            "@key:external" : "bankA-fx-risk",
+            "partyId" : [ {
+              "identifier" : {
+                "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                "@data" : "549300BANKA000000001"
+              },
+              "identifierType" : "LEI"
+            } ],
+            "name" : {
+              "@data" : "Global Bank A"
+            },
+            "businessUnit" : [ {
+              "@key:external" : "bu-fx-fwd-risk-tyo",
+              "name" : "FX-FWD-RISK-TYO",
+              "identifier" : {
+                "issuer" : {
+                  "@scheme" : "urn:bankA:org-hierarchy",
+                  "@data" : "BANKA-BOOK-MASTER"
+                },
+                "assignedIdentifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:trading-book-code",
+                    "@data" : "BK-TYO-FXFWD-01"
+                  }
+                } ]
+              }
+            } ],
+            "person" : [ {
+              "@key:external" : "person-tsato",
+              "personId" : [ {
+                "@data" : {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:employee-id",
+                    "@data" : "EMP-1042"
+                  },
+                  "identifierType" : "EMPL"
+                }
+              } ],
+              "firstName" : "Taro",
+              "surname" : "Sato"
+            } ],
+            "personRole" : [ {
+              "personReference" : {
+                "@ref:external" : "person-tsato"
+              },
+              "role" : [ {
+                "@data" : "Trader"
+              } ]
+            } ],
+            "account" : {
+              "@key:external" : "acc-house-fx01",
+              "accountNumber" : {
+                "@scheme" : "urn:bankA:house-account",
+                "@data" : "ACC-HOUSE-FX01"
+              },
+              "accountName" : {
+                "@data" : "Tokyo FX Forward Risk House Account"
+              },
+              "accountType" : {
+                "@data" : "House"
+              }
+            }
+          } ],
+          "partyRoles" : [ {
+            "partyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            },
+            "role" : "Buyer",
+            "ownershipPartyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            }
+          }, {
+            "partyReference" : {
+              "@ref:external" : "bankA-fx-risk"
+            },
+            "role" : "Seller",
+            "ownershipPartyReference" : {
+              "@ref:external" : "bankA-fx-risk"
+            }
+          }, {
+            "partyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            },
+            "role" : "BookingParty",
+            "ownershipPartyReference" : {
+              "@ref:external" : "bankA-fx-sales"
+            }
+          }, {
+            "partyReference" : {
+              "@ref:external" : "bankA-fx-risk"
+            },
+            "role" : "BookingParty",
+            "ownershipPartyReference" : {
+              "@ref:external" : "bankA-fx-risk"
+            }
+          } ],
+          "executionDetails" : {
+            "executionType" : "OffFacility",
+            "packageReference" : {
+              "listId" : {
+                "issuer" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                  "@data" : "549300BANKA000000001"
+                },
+                "assignedIdentifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:package-id",
+                    "@data" : "PKG-20261221-001"
+                  },
+                  "version" : 1
+                } ]
+              },
+              "componentId" : [ {
+                "issuer" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                  "@data" : "549300BANKA000000001"
+                },
+                "assignedIdentifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:trade-id",
+                    "@data" : "EXT-20261221-001"
+                  },
+                  "version" : 1
+                } ]
+              }, {
+                "issuer" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                  "@data" : "549300BANKA000000001"
+                },
+                "assignedIdentifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "urn:bankA:trade-id",
+                    "@data" : "INT-20261221-001"
+                  },
+                  "version" : 1
+                } ]
+              } ]
+            }
+          },
+          "tradeDate" : {
+            "@data" : "2026-12-21"
+          },
+          "tradeIdentifier" : [ {
+            "issuer" : {
+              "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+              "@data" : "549300BANKA000000001"
+            },
+            "assignedIdentifier" : [ {
+              "identifier" : {
+                "@scheme" : "urn:bankA:trade-id",
+                "@data" : "INT-20261221-001"
+              },
+              "version" : 1
+            } ]
+          } ]
+        }
+      }
+    } ],
+    "after" : [ {
+      "@key:external" : "ts-ext-20261221-001",
+      "trade" : {
+        "@key:external" : "trade-ext-20261221-001",
+        "product" : {
+          "taxonomy" : [ {
+            "primaryAssetClass" : {
+              "@data" : "ForeignExchange"
+            }
+          }, {
+            "source" : "ISDA",
+            "value" : {
+              "name" : {
+                "@data" : "ForeignExchange_Spot_Forward"
+              }
+            },
+            "calculated" : true
+          } ],
+          "economicTerms" : {
+            "payout" : [ {
+              "@type" : "cdm.product.template.SettlementPayout",
+              "payerReceiver" : {
+                "payer" : "Party2",
+                "receiver" : "Party1"
+              },
+              "priceQuantity" : {
+                "quantitySchedule" : {
+                  "@ref:scoped" : "ext-quantity-1"
+                },
+                "priceSchedule" : [ {
+                  "@ref:scoped" : "ext-price-1"
+                } ]
+              },
+              "settlementTerms" : {
+                "settlementType" : "Physical",
+                "transferSettlementType" : "PaymentVersusPayment",
+                "settlementDate" : {
+                  "valueDate" : "2027-03-23"
+                }
+              },
+              "underlier" : {
+                "@type" : "cdm.observable.asset.Observable",
+                "@ref:scoped" : "ext-observable-1"
+              }
+            } ]
+          }
+        },
+        "tradeLot" : [ {
+          "priceQuantity" : [ {
+            "price" : [ {
+              "@key:scoped" : "ext-price-1",
+              "value" : 150.25,
+              "unit" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "JPY"
+                }
+              },
+              "perUnitOf" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "USD"
+                }
+              },
+              "priceType" : "ExchangeRate",
+              "composite" : {
+                "baseValue" : 151.15,
+                "operand" : 0.90,
+                "arithmeticOperator" : "Subtract",
+                "operandType" : "ForwardPoint"
+              },
+              "derivedQuantity" : {
+                "value" : 1502500000,
+                "unit" : {
+                  "currency" : {
+                    "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                    "@data" : "JPY"
+                  }
+                }
+              }
+            } ],
+            "quantity" : {
+              "@key:scoped" : "ext-quantity-1",
+              "value" : 10000000,
+              "unit" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "USD"
+                }
+              }
+            },
+            "observable" : {
+              "@key:scoped" : "ext-observable-1",
+              "@data" : {
+                "@type" : "cdm.base.staticdata.asset.common.Cash",
+                "identifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                    "@data" : "USD"
+                  },
+                  "identifierType" : "CurrencyCode"
+                } ],
+                "assetType" : "Cash"
+              }
+            }
+          } ]
+        } ],
+        "counterparty" : [ {
+          "role" : "Party1",
+          "partyReference" : {
+            "@ref:external" : "corpC"
+          }
+        }, {
+          "role" : "Party2",
+          "partyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          }
+        } ],
+        "tradeIdentifier" : [ {
+          "issuer" : {
+            "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+            "@data" : "549300BANKA000000001"
+          },
+          "assignedIdentifier" : [ {
+            "identifier" : {
+              "@scheme" : "urn:bankA:trade-id",
+              "@data" : "EXT-20261221-001"
+            },
+            "version" : 1
+          } ]
+        } ],
+        "tradeDate" : {
+          "@data" : "2026-12-21"
+        },
+        "party" : [ {
+          "@key:external" : "corpC",
+          "partyId" : [ {
+            "identifier" : {
+              "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+              "@data" : "549300CORPC000000009"
+            },
+            "identifierType" : "LEI"
+          } ],
+          "name" : {
+            "@data" : "Corp C"
+          }
+        }, {
+          "@key:external" : "bankA-fx-sales",
+          "partyId" : [ {
+            "identifier" : {
+              "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+              "@data" : "549300BANKA000000001"
+            },
+            "identifierType" : "LEI"
+          } ],
+          "name" : {
+            "@data" : "Global Bank A"
+          },
+          "businessUnit" : [ {
+            "@key:external" : "bu-fx-sales-tyo",
+            "name" : "FX-SALES-TYO",
+            "identifier" : {
+              "issuer" : {
+                "@scheme" : "urn:bankA:org-hierarchy",
+                "@data" : "BANKA-BOOK-MASTER"
+              },
+              "assignedIdentifier" : [ {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:trading-book-code",
+                  "@data" : "BK-TYO-FXSLS-01"
+                }
+              } ]
+            }
+          } ],
+          "person" : [ {
+            "@key:external" : "person-ktanaka",
+            "personId" : [ {
+              "@data" : {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:employee-id",
+                  "@data" : "EMP-2018"
+                },
+                "identifierType" : "EMPL"
+              }
+            } ],
+            "firstName" : "Kenji",
+            "surname" : "Tanaka"
+          } ],
+          "personRole" : [ {
+            "personReference" : {
+              "@ref:external" : "person-ktanaka"
+            },
+            "role" : [ {
+              "@scheme" : "urn:bankA:person-role",
+              "@data" : "Broker"
+            } ]
+          } ],
+          "account" : {
+            "@key:external" : "acc-house-fxsls01",
+            "accountNumber" : {
+              "@scheme" : "urn:bankA:house-account",
+              "@data" : "ACC-HOUSE-FXSLS01"
+            },
+            "accountName" : {
+              "@data" : "Tokyo FX Sales House Account"
+            },
+            "accountType" : {
+              "@data" : "House"
+            }
+          }
+        } ],
+        "partyRole" : [ {
+          "partyReference" : {
+            "@ref:external" : "corpC"
+          },
+          "role" : "Buyer",
+          "ownershipPartyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          }
+        }, {
+          "partyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          },
+          "role" : "Seller",
+          "ownershipPartyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          }
+        }, {
+          "partyReference" : {
+            "@ref:external" : "corpC"
+          },
+          "role" : "Client",
+          "ownershipPartyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          }
+        }, {
+          "partyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          },
+          "role" : "ReportingParty",
+          "ownershipPartyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          }
+        }, {
+          "partyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          },
+          "role" : "ExecutingEntity",
+          "ownershipPartyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          }
+        } ],
+        "executionDetails" : {
+          "executionType" : "OffFacility",
+          "packageReference" : {
+            "listId" : {
+              "issuer" : {
+                "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                "@data" : "549300BANKA000000001"
+              },
+              "assignedIdentifier" : [ {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:package-id",
+                  "@data" : "PKG-20261221-001"
+                },
+                "version" : 1
+              } ]
+            },
+            "componentId" : [ {
+              "issuer" : {
+                "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                "@data" : "549300BANKA000000001"
+              },
+              "assignedIdentifier" : [ {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:trade-id",
+                  "@data" : "EXT-20261221-001"
+                },
+                "version" : 1
+              } ]
+            }, {
+              "issuer" : {
+                "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                "@data" : "549300BANKA000000001"
+              },
+              "assignedIdentifier" : [ {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:trade-id",
+                  "@data" : "INT-20261221-001"
+                },
+                "version" : 1
+              } ]
+            } ]
+          }
+        }
+      },
+      "state" : {
+        "positionState" : "Executed"
+      }
+    }, {
+      "@key:external" : "ts-int-20261221-001",
+      "trade" : {
+        "@key:external" : "trade-int-20261221-001",
+        "product" : {
+          "taxonomy" : [ {
+            "primaryAssetClass" : {
+              "@data" : "ForeignExchange"
+            }
+          }, {
+            "source" : "ISDA",
+            "value" : {
+              "name" : {
+                "@data" : "ForeignExchange_Spot_Forward"
+              }
+            },
+            "calculated" : true
+          } ],
+          "economicTerms" : {
+            "payout" : [ {
+              "@type" : "cdm.product.template.SettlementPayout",
+              "payerReceiver" : {
+                "payer" : "Party2",
+                "receiver" : "Party1"
+              },
+              "priceQuantity" : {
+                "quantitySchedule" : {
+                  "@ref:scoped" : "int-quantity-1"
+                },
+                "priceSchedule" : [ {
+                  "@ref:scoped" : "int-price-1"
+                } ]
+              },
+              "settlementTerms" : {
+                "settlementType" : "Physical",
+                "transferSettlementType" : "PaymentVersusPayment",
+                "settlementDate" : {
+                  "valueDate" : "2027-03-23"
+                }
+              },
+              "underlier" : {
+                "@type" : "cdm.observable.asset.Observable",
+                "@ref:scoped" : "int-observable-1"
+              }
+            } ]
+          }
+        },
+        "tradeLot" : [ {
+          "priceQuantity" : [ {
+            "price" : [ {
+              "@key:scoped" : "int-price-1",
+              "value" : 150.10,
+              "unit" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "JPY"
+                }
+              },
+              "perUnitOf" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "USD"
+                }
+              },
+              "priceType" : "ExchangeRate",
+              "composite" : {
+                "baseValue" : 151.00,
+                "operand" : 0.90,
+                "arithmeticOperator" : "Subtract",
+                "operandType" : "ForwardPoint"
+              },
+              "derivedQuantity" : {
+                "value" : 1501000000,
+                "unit" : {
+                  "currency" : {
+                    "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                    "@data" : "JPY"
+                  }
+                }
+              }
+            } ],
+            "quantity" : {
+              "@key:scoped" : "int-quantity-1",
+              "value" : 10000000,
+              "unit" : {
+                "currency" : {
+                  "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                  "@data" : "USD"
+                }
+              }
+            },
+            "observable" : {
+              "@key:scoped" : "int-observable-1",
+              "@data" : {
+                "@type" : "cdm.base.staticdata.asset.common.Cash",
+                "identifier" : [ {
+                  "identifier" : {
+                    "@scheme" : "http://www.fpml.org/coding-scheme/external/iso4217",
+                    "@data" : "USD"
+                  },
+                  "identifierType" : "CurrencyCode"
+                } ],
+                "assetType" : "Cash"
+              }
+            }
+          } ]
+        } ],
+        "counterparty" : [ {
+          "role" : "Party1",
+          "partyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          }
+        }, {
+          "role" : "Party2",
+          "partyReference" : {
+            "@ref:external" : "bankA-fx-risk"
+          }
+        } ],
+        "tradeIdentifier" : [ {
+          "issuer" : {
+            "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+            "@data" : "549300BANKA000000001"
+          },
+          "assignedIdentifier" : [ {
+            "identifier" : {
+              "@scheme" : "urn:bankA:trade-id",
+              "@data" : "INT-20261221-001"
+            },
+            "version" : 1
+          } ]
+        } ],
+        "tradeDate" : {
+          "@data" : "2026-12-21"
+        },
+        "party" : [ {
+          "@key:external" : "bankA-fx-sales",
+          "partyId" : [ {
+            "identifier" : {
+              "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+              "@data" : "549300BANKA000000001"
+            },
+            "identifierType" : "LEI"
+          } ],
+          "name" : {
+            "@data" : "Global Bank A"
+          },
+          "businessUnit" : [ {
+            "@key:external" : "bu-fx-sales-tyo",
+            "name" : "FX-SALES-TYO",
+            "identifier" : {
+              "issuer" : {
+                "@scheme" : "urn:bankA:org-hierarchy",
+                "@data" : "BANKA-BOOK-MASTER"
+              },
+              "assignedIdentifier" : [ {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:trading-book-code",
+                  "@data" : "BK-TYO-FXSLS-01"
+                }
+              } ]
+            }
+          } ],
+          "person" : [ {
+            "@key:external" : "person-ktanaka",
+            "personId" : [ {
+              "@data" : {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:employee-id",
+                  "@data" : "EMP-2018"
+                },
+                "identifierType" : "EMPL"
+              }
+            } ],
+            "firstName" : "Kenji",
+            "surname" : "Tanaka"
+          } ],
+          "personRole" : [ {
+            "personReference" : {
+              "@ref:external" : "person-ktanaka"
+            },
+            "role" : [ {
+              "@scheme" : "urn:bankA:person-role",
+              "@data" : "Broker"
+            } ]
+          } ],
+          "account" : {
+            "@key:external" : "acc-house-fxsls01",
+            "accountNumber" : {
+              "@scheme" : "urn:bankA:house-account",
+              "@data" : "ACC-HOUSE-FXSLS01"
+            },
+            "accountName" : {
+              "@data" : "Tokyo FX Sales House Account"
+            },
+            "accountType" : {
+              "@data" : "House"
+            }
+          }
+        }, {
+          "@key:external" : "bankA-fx-risk",
+          "partyId" : [ {
+            "identifier" : {
+              "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+              "@data" : "549300BANKA000000001"
+            },
+            "identifierType" : "LEI"
+          } ],
+          "name" : {
+            "@data" : "Global Bank A"
+          },
+          "businessUnit" : [ {
+            "@key:external" : "bu-fx-fwd-risk-tyo",
+            "name" : "FX-FWD-RISK-TYO",
+            "identifier" : {
+              "issuer" : {
+                "@scheme" : "urn:bankA:org-hierarchy",
+                "@data" : "BANKA-BOOK-MASTER"
+              },
+              "assignedIdentifier" : [ {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:trading-book-code",
+                  "@data" : "BK-TYO-FXFWD-01"
+                }
+              } ]
+            }
+          } ],
+          "person" : [ {
+            "@key:external" : "person-tsato",
+            "personId" : [ {
+              "@data" : {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:employee-id",
+                  "@data" : "EMP-1042"
+                },
+                "identifierType" : "EMPL"
+              }
+            } ],
+            "firstName" : "Taro",
+            "surname" : "Sato"
+          } ],
+          "personRole" : [ {
+            "personReference" : {
+              "@ref:external" : "person-tsato"
+            },
+            "role" : [ {
+              "@data" : "Trader"
+            } ]
+          } ],
+          "account" : {
+            "@key:external" : "acc-house-fx01",
+            "accountNumber" : {
+              "@scheme" : "urn:bankA:house-account",
+              "@data" : "ACC-HOUSE-FX01"
+            },
+            "accountName" : {
+              "@data" : "Tokyo FX Forward Risk House Account"
+            },
+            "accountType" : {
+              "@data" : "House"
+            }
+          }
+        } ],
+        "partyRole" : [ {
+          "partyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          },
+          "role" : "Buyer",
+          "ownershipPartyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          }
+        }, {
+          "partyReference" : {
+            "@ref:external" : "bankA-fx-risk"
+          },
+          "role" : "Seller",
+          "ownershipPartyReference" : {
+            "@ref:external" : "bankA-fx-risk"
+          }
+        }, {
+          "partyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          },
+          "role" : "BookingParty",
+          "ownershipPartyReference" : {
+            "@ref:external" : "bankA-fx-sales"
+          }
+        }, {
+          "partyReference" : {
+            "@ref:external" : "bankA-fx-risk"
+          },
+          "role" : "BookingParty",
+          "ownershipPartyReference" : {
+            "@ref:external" : "bankA-fx-risk"
+          }
+        } ],
+        "executionDetails" : {
+          "executionType" : "OffFacility",
+          "packageReference" : {
+            "listId" : {
+              "issuer" : {
+                "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                "@data" : "549300BANKA000000001"
+              },
+              "assignedIdentifier" : [ {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:package-id",
+                  "@data" : "PKG-20261221-001"
+                },
+                "version" : 1
+              } ]
+            },
+            "componentId" : [ {
+              "issuer" : {
+                "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                "@data" : "549300BANKA000000001"
+              },
+              "assignedIdentifier" : [ {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:trade-id",
+                  "@data" : "EXT-20261221-001"
+                },
+                "version" : 1
+              } ]
+            }, {
+              "issuer" : {
+                "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+                "@data" : "549300BANKA000000001"
+              },
+              "assignedIdentifier" : [ {
+                "identifier" : {
+                  "@scheme" : "urn:bankA:trade-id",
+                  "@data" : "INT-20261221-001"
+                },
+                "version" : 1
+              } ]
+            } ]
+          }
+        }
+      },
+      "state" : {
+        "positionState" : "Executed"
+      }
+    } ]
+  },
+  "messageInformation" : {
+    "messageId" : {
+      "@scheme" : "urn:bankA:message-id",
+      "@data" : "MSG-20261221-001"
+    },
+    "sentBy" : {
+      "@scheme" : "urn:bankA:system-id",
+      "@data" : "BANKA-FX-OMS"
+    },
+    "sentTo" : [ {
+      "@scheme" : "urn:bankA:system-id",
+      "@data" : "BANKA-CDM-LEDGER"
+    } ]
+  },
+  "timestamp" : [ {
+    "dateTime" : "2026-12-21T09:15:30+09:00",
+    "qualification" : "executionDateTime"
+  }, {
+    "dateTime" : "2026-12-21T09:15:32+09:00",
+    "qualification" : "eventCreationDateTime"
+  } ],
+  "eventIdentifier" : [ {
+    "issuer" : {
+      "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+      "@data" : "549300BANKA000000001"
+    },
+    "assignedIdentifier" : [ {
+      "identifier" : {
+        "@scheme" : "urn:bankA:event-id",
+        "@data" : "EVT-20261221-001"
+      },
+      "version" : 1
+    } ]
+  } ],
+  "action" : "New",
+  "party" : [ {
+    "@key:external" : "corpC",
+    "partyId" : [ {
+      "identifier" : {
+        "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+        "@data" : "549300CORPC000000009"
+      },
+      "identifierType" : "LEI"
+    } ],
+    "name" : {
+      "@data" : "Corp C"
+    }
+  }, {
+    "@key:external" : "bankA-fx-sales",
+    "partyId" : [ {
+      "identifier" : {
+        "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+        "@data" : "549300BANKA000000001"
+      },
+      "identifierType" : "LEI"
+    } ],
+    "name" : {
+      "@data" : "Global Bank A"
+    },
+    "businessUnit" : [ {
+      "@key:external" : "bu-fx-sales-tyo",
+      "name" : "FX-SALES-TYO",
+      "identifier" : {
+        "issuer" : {
+          "@scheme" : "urn:bankA:org-hierarchy",
+          "@data" : "BANKA-BOOK-MASTER"
+        },
+        "assignedIdentifier" : [ {
+          "identifier" : {
+            "@scheme" : "urn:bankA:trading-book-code",
+            "@data" : "BK-TYO-FXSLS-01"
+          }
+        } ]
+      }
+    } ],
+    "person" : [ {
+      "@key:external" : "person-ktanaka",
+      "personId" : [ {
+        "@data" : {
+          "identifier" : {
+            "@scheme" : "urn:bankA:employee-id",
+            "@data" : "EMP-2018"
+          },
+          "identifierType" : "EMPL"
+        }
+      } ],
+      "firstName" : "Kenji",
+      "surname" : "Tanaka"
+    } ],
+    "personRole" : [ {
+      "personReference" : {
+        "@ref:external" : "person-ktanaka"
+      },
+      "role" : [ {
+        "@scheme" : "urn:bankA:person-role",
+        "@data" : "Broker"
+      } ]
+    } ],
+    "account" : {
+      "@key:external" : "acc-house-fxsls01",
+      "accountNumber" : {
+        "@scheme" : "urn:bankA:house-account",
+        "@data" : "ACC-HOUSE-FXSLS01"
+      },
+      "accountName" : {
+        "@data" : "Tokyo FX Sales House Account"
+      },
+      "accountType" : {
+        "@data" : "House"
+      }
+    }
+  }, {
+    "@key:external" : "bankA-fx-risk",
+    "partyId" : [ {
+      "identifier" : {
+        "@scheme" : "http://www.fpml.org/coding-scheme/external/iso17442",
+        "@data" : "549300BANKA000000001"
+      },
+      "identifierType" : "LEI"
+    } ],
+    "name" : {
+      "@data" : "Global Bank A"
+    },
+    "businessUnit" : [ {
+      "@key:external" : "bu-fx-fwd-risk-tyo",
+      "name" : "FX-FWD-RISK-TYO",
+      "identifier" : {
+        "issuer" : {
+          "@scheme" : "urn:bankA:org-hierarchy",
+          "@data" : "BANKA-BOOK-MASTER"
+        },
+        "assignedIdentifier" : [ {
+          "identifier" : {
+            "@scheme" : "urn:bankA:trading-book-code",
+            "@data" : "BK-TYO-FXFWD-01"
+          }
+        } ]
+      }
+    } ],
+    "person" : [ {
+      "@key:external" : "person-tsato",
+      "personId" : [ {
+        "@data" : {
+          "identifier" : {
+            "@scheme" : "urn:bankA:employee-id",
+            "@data" : "EMP-1042"
+          },
+          "identifierType" : "EMPL"
+        }
+      } ],
+      "firstName" : "Taro",
+      "surname" : "Sato"
+    } ],
+    "personRole" : [ {
+      "personReference" : {
+        "@ref:external" : "person-tsato"
+      },
+      "role" : [ {
+        "@data" : "Trader"
+      } ]
+    } ],
+    "account" : {
+      "@key:external" : "acc-house-fx01",
+      "accountNumber" : {
+        "@scheme" : "urn:bankA:house-account",
+        "@data" : "ACC-HOUSE-FX01"
+      },
+      "accountName" : {
+        "@data" : "Tokyo FX Forward Risk House Account"
+      },
+      "accountType" : {
+        "@data" : "House"
+      }
+    }
+  } ],
+  "account" : [ {
+    "@key:external" : "acc-house-fxsls01",
+    "partyReference" : {
+      "@ref:external" : "bankA-fx-sales"
+    },
+    "accountNumber" : {
+      "@scheme" : "urn:bankA:house-account",
+      "@data" : "ACC-HOUSE-FXSLS01"
+    },
+    "accountName" : {
+      "@data" : "Tokyo FX Sales House Account"
+    },
+    "accountType" : {
+      "@data" : "House"
+    },
+    "servicingParty" : {
+      "@ref:external" : "bankA-fx-sales"
+    }
+  }, {
+    "@key:external" : "acc-house-fx01",
+    "partyReference" : {
+      "@ref:external" : "bankA-fx-risk"
+    },
+    "accountNumber" : {
+      "@scheme" : "urn:bankA:house-account",
+      "@data" : "ACC-HOUSE-FX01"
+    },
+    "accountName" : {
+      "@data" : "Tokyo FX Forward Risk House Account"
+    },
+    "accountType" : {
+      "@data" : "House"
+    },
+    "servicingParty" : {
+      "@ref:external" : "bankA-fx-risk"
+    }
+  } ],
+  "workflowState" : {
+    "workflowStatus" : "Accepted",
+    "partyCustomisedWorkflow" : [ {
+      "partyReference" : {
+        "@ref:external" : "bankA-fx-sales"
+      },
+      "customisedWorkflow" : [ {
+        "itemName" : "bookingFlowType",
+        "itemValue" : "SalesTradingBackToBack"
+      }, {
+        "itemName" : "salesMarginJpyPerUsd",
+        "itemValue" : "0.15"
+      } ]
+    } ]
+  }
+}

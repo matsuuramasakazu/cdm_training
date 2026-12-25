@@ -278,57 +278,69 @@
 
       <h3>1-2. 推奨設計：FX Spot / Forward の2通貨物理受渡マッピング（実務データ例）</h3>
       <p>
-        Lesson 0004 の FX Forward（銀行A <code>Party1</code> が <code>GBP 10,000,000</code> を支払い、銀行B <code>Party2</code> が <code>USD 14,800,000</code> を支払う、約定レート <code>1.48 USD/GBP</code>、決済日 <code>2002-01-25</code>、PvP 決済）が満期決済を迎えるときの、推奨される <code>TransferState</code> 構成を確認します。
+        Lesson 0004 で扱った <code>fx-ex08-fx-swap.json</code> の Near Leg と同条件の単一レッグ物理受渡（<code>Party1</code> が <code>GBP 10,000,000</code> を支払い、<code>Party2</code> が <code>USD 14,800,000</code> を支払う、約定レート <code>1.48 USD/GBP</code>、決済日 <code>2002-01-25</code>、PvP 決済）を例に、満期決済時の <code>TransferState</code> 構成を確認します。
       </p>
       <p>
         1つの <code>SettlementPayout</code>（<code>@key: "payout-fx-1"</code>）に対して、<strong>基準通貨（<code>quantity</code>：GBP 10,000,000）</strong> と <strong>対価通貨（<code>derivedQuantity</code>：USD 14,800,000）</strong> の2本の <code>ScheduledTransfer</code> を生成します。方向は、<code>SettlementPayout -> payerReceiver</code>（<code>Party1 &rarr; Party2</code>）が基準通貨（GBP）の支払・受取に対応し、対価通貨（USD）はその逆方向（<code>Party2 &rarr; Party1</code>）になります。また <code>BusinessEvent -> intent</code> には、<code>EventIntentEnum -> PrincipalExchange</code>（<code>event-common-enum.rosetta:L48</code>）が元本交換の意図に対応します（注：<code>EventIntentEnum -> CashFlow</code> のドキュメント <code>L29</code> では「元本交換は <code>CashFlow</code> ではなく専用の <code>PrincipalExchange</code> を使う」と明記されています）。
       </p>
+      <p>
+        <strong><code>counterparty</code> による抽象ロールから実体 ID への解決</strong>：契約側（<code>SettlementPayout -> payerReceiver</code>）は抽象ロール（<code>Party1</code> / <code>Party2</code>）を使うのに対し、決済側（<code>TransferBase -> payerReceiver</code>）は <code>Party</code> 実体の外部キー（<code>@ref:external</code>）を直接参照します。<code>fx-ex08-fx-swap.json</code> の <code>trade -> counterparty</code>（<code>fx-ex08-fx-swap.json:L167-L177</code>）では <strong><code>role: "Party1"</code> &rarr; <code>"party2"</code>、<code>role: "Party2"</code> &rarr; <code>"party1"</code></strong> と割り当てられており（<code>fx-ex03-fx-fwd.json:L101-L111</code> も同様）、抽象ロールの番号と実体キーの番号は一致するとは限りません。したがって <code>transferHistory</code> を構築・読解する際は、必ず同一 <code>TradeState</code> 内の <code>trade -> counterparty</code> を参照して支払者・受取者の実体 ID を解決します。
+      </p>
 
       <div class="code-header">
-        <span>推奨 JSON パターン：FX Forward 2通貨物理受渡（TransferState × 2、transferHistory 格納イメージ）</span>
+        <span>推奨 JSON パターン：2通貨物理受渡（TradeState 内の counterparty 対応と transferHistory 格納イメージ）</span>
       </div>
-      <pre><code>"transferHistory": [
-  {
-    "transfer": {
-      "@type": "cdm.event.common.ScheduledTransfer",
-      "identifier": [ { "assignedIdentifier": [ { "identifier": { "@data": "TRF-20020125-GBP-01" } } ] } ],
-      "quantity": { "value": 10000000, "unit": { "currency": { "@data": "GBP" } } },
-      "asset": {
-        "@type": "cdm.base.staticdata.asset.common.Cash",
-        "identifier": [ { "identifier": { "@data": "GBP" }, "identifierType": "CurrencyCode" } ],
-        "assetType": "Cash"
-      },
-      "settlementDate": { "adjustedDate": { "@data": "2002-01-25" } },
-      "payerReceiver": {
-        "payerPartyReference":    { "@ref:external": "party2" },  <span class="cm">// Counterparty Role: Party1 (GBP支払)</span>
-        "receiverPartyReference": { "@ref:external": "party1" }   <span class="cm">// Counterparty Role: Party2 (GBP受取)</span>
-      },
-      "transferType": "Principal",
-      "payoutReference": { "@ref": "payout-fx-1" }
-    },
-    "transferStatus": "Settled"
+      <pre><code>{
+  "trade": {
+    <span class="cm">// product / tradeLot / party 等は省略（fx-ex08-fx-swap.json:L167-L177 の counterparty 割当に準拠）</span>
+    "counterparty": [
+      { "role": "Party1", "partyReference": { "@ref:external": "party2" } },
+      { "role": "Party2", "partyReference": { "@ref:external": "party1" } }
+    ]
   },
-  {
-    "transfer": {
-      "@type": "cdm.event.common.ScheduledTransfer",
-      "identifier": [ { "assignedIdentifier": [ { "identifier": { "@data": "TRF-20020125-USD-01" } } ] } ],
-      "quantity": { "value": 14800000, "unit": { "currency": { "@data": "USD" } } },
-      "asset": {
-        "@type": "cdm.base.staticdata.asset.common.Cash",
-        "identifier": [ { "identifier": { "@data": "USD" }, "identifierType": "CurrencyCode" } ],
-        "assetType": "Cash"
+  "transferHistory": [
+    {
+      "transfer": {
+        "@type": "cdm.event.common.ScheduledTransfer",
+        "identifier": [ { "assignedIdentifier": [ { "identifier": { "@data": "TRF-20020125-GBP-01" } } ] } ],
+        "quantity": { "value": 10000000, "unit": { "currency": { "@data": "GBP" } } },
+        "asset": {
+          "@type": "cdm.base.staticdata.asset.common.Cash",
+          "identifier": [ { "identifier": { "@data": "GBP" }, "identifierType": "CurrencyCode" } ],
+          "assetType": "Cash"
+        },
+        "settlementDate": { "adjustedDate": { "@data": "2002-01-25" } },
+        "payerReceiver": {
+          "payerPartyReference":    { "@ref:external": "party2" },  <span class="cm">// counterparty より Role: Party1 (GBP支払)</span>
+          "receiverPartyReference": { "@ref:external": "party1" }   <span class="cm">// counterparty より Role: Party2 (GBP受取)</span>
+        },
+        "transferType": "Principal",
+        "payoutReference": { "@ref": "payout-fx-1" }
       },
-      "settlementDate": { "adjustedDate": { "@data": "2002-01-25" } },
-      "payerReceiver": {
-        "payerPartyReference":    { "@ref:external": "party1" },  <span class="cm">// Counterparty Role: Party2 (USD支払＝逆方向)</span>
-        "receiverPartyReference": { "@ref:external": "party2" }   <span class="cm">// Counterparty Role: Party1 (USD受取)</span>
-      },
-      "transferType": "Principal",
-      "payoutReference": { "@ref": "payout-fx-1" }
+      "transferStatus": "Settled"
     },
-    "transferStatus": "Settled"
-  }
-]</code></pre>
+    {
+      "transfer": {
+        "@type": "cdm.event.common.ScheduledTransfer",
+        "identifier": [ { "assignedIdentifier": [ { "identifier": { "@data": "TRF-20020125-USD-01" } } ] } ],
+        "quantity": { "value": 14800000, "unit": { "currency": { "@data": "USD" } } },
+        "asset": {
+          "@type": "cdm.base.staticdata.asset.common.Cash",
+          "identifier": [ { "identifier": { "@data": "USD" }, "identifierType": "CurrencyCode" } ],
+          "assetType": "Cash"
+        },
+        "settlementDate": { "adjustedDate": { "@data": "2002-01-25" } },
+        "payerReceiver": {
+          "payerPartyReference":    { "@ref:external": "party1" },  <span class="cm">// counterparty より Role: Party2 (USD支払＝逆方向)</span>
+          "receiverPartyReference": { "@ref:external": "party2" }   <span class="cm">// counterparty より Role: Party1 (USD受取)</span>
+        },
+        "transferType": "Principal",
+        "payoutReference": { "@ref": "payout-fx-1" }
+      },
+      "transferStatus": "Settled"
+    }
+  ]
+}</code></pre>
 
       <div class="callout callout-warning">
         <div class="callout-title">⚠️ 一次ソース実装上の重要な確認点（3つの FX 固有ギャップ）</div>

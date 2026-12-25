@@ -15,6 +15,7 @@
       <div class="nav-links">
         <a href="./index.html">カリキュラム一覧</a>
         <a href="./0015-legal-agreement-csa-and-collateral.html">&larr; 前のレッスン (Lesson 0015)</a>
+        <a href="./0017-fees-settlement-netting-and-pretrade-workflow.html">次のレッスン (Lesson 0017) &rarr;</a>
         <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
         <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
       </div>
@@ -584,7 +585,7 @@
     <span class="kw">then</span> executionDetails -&gt; packageReference -&gt; componentId -&gt; assignedIdentifier
         <span class="kw">contains</span> tradeIdentifier -&gt; assignedIdentifier</code></pre>
       <p>
-        実務で注意すべき点は、<code>Trade -&gt; condition PackageTrade</code> により、<strong>各取引自身の <code>tradeIdentifier -&gt; assignedIdentifier</code> が <code>packageReference -&gt; componentId</code> の中に含まれていなければならない</strong>ことです。また、対外取引と内部取引を 1 つの <code>BusinessEvent</code> で同時に起票する場合は <code>instruction</code> 配列に 2 件の <code>ExecutionInstruction</code> を並べますが、<code>Qualify_Execution</code>（<code>event-qualification-func.rosetta:L190</code>）は <code>instruction -&gt; primitiveInstruction only-element</code> を使うため、1 件ずつ別イベントとして起票するか、複数取引パッケージ起票では <code>Qualify_Execution</code> が <code>False</code> になる（<code>only-element</code> が複数要素で不成立となる）挙動を把握した上で設計します。
+        実務で注意すべき点は、<code>Trade -&gt; condition PackageTrade</code> により、<strong>各取引自身の <code>tradeIdentifier -&gt; assignedIdentifier</code> が <code>packageReference -&gt; componentId</code> の中に含まれていなければならない</strong>ことです。また、対外取引と内部取引を 1 つの <code>BusinessEvent</code> で同時に起票する場合は <code>instruction</code> 配列に 2 件の <code>ExecutionInstruction</code> を並べますが、<code>Qualify_Execution</code>（<code>event-qualification-func.rosetta:L191-L192</code>）は <code>instruction -&gt; primitiveInstruction only-element</code> を使うため、1 件ずつ別イベントとして起票するか、複数取引パッケージ起票では <code>Qualify_Execution</code> が <code>False</code> になる（<code>only-element</code> が複数要素で不成立となる）挙動を把握した上で設計します。
       </p>
 
       <h3>3-2. ブック移管（Book Transfer）の 2 パターンと一次ソースの制約境界</h3>

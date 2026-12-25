@@ -9,7 +9,7 @@
 - 為替オプション（バニラ、NDO、アベレージレート、アベレージストライク、バリア、ギャップオプション）の `OptionPayout`・`OptionStrike`・`OptionFeature`・`TriggerEvent` 構造と排他制約（`condition`）を読み解き、実務データと対応づけられる。
 - シンセティック・マルチフォワード（Call＋Putの合成フォワード × 複数期日スケジュール）のような複合為替デリバティブを、`EconomicTerms -> payout (1..*)` や `CalculationSchedule` を用いて `.rosetta` の型制約に適合する形で設計・表現できる。
 - 担保管理・法的契約（ISDA Master Agreement / CSA / `LegalAgreement` / `EligibleCollateralCriteria` / `Collateral`）の構造を理解し、FX取引の契約・担保データとのマッピングをレビューできる。
-- フロントの Booking システム実務（組織・ブック・担当者・口座・内部取引・Give-up、付帯手数料・決済ネッティング・約定前後ワークフロー、日次時価評価・ポートフォリオ集約・コンプレッション、契約内蔵終了/延長条項と FX 商品の CDM 拡張境界）を一次ソースに基づいて設計・レビューできる。
+- フロントの Booking システム実務（組織・ブック・担当者・口座・内部取引・Give-up、付帯手数料・決済ネッティング・約定前後ワークフロー、日次時価評価・ポートフォリオ集約・コンプレッション、早期終了・解約・延長条項（組込条項）と FX 商品の CDM 拡張境界）を一次ソースに基づいて設計・レビューできる。
 
 ## Constraints
 - **絶対的な一次ソース**: `common-domain-model/rosetta-source`（`src/main/rosetta/*.rosetta` および `src/main/resources/` 内の検証済みデータ）を唯一の正解根拠とする。

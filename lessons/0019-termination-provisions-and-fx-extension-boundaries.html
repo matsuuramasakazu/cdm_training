@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lesson 0019: 早期終了・解約・延長条項（組込条項）と FX 実務商品の CDM 拡張境界</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="./index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="./index.html">カリキュラム一覧</a>
+        <a href="./0018-portfolio-valuation-compression-and-positions.html">&larr; 前のレッスン (Lesson 0018)</a>
+        <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Phase 6 &middot; Lesson 0019 (Course Capstone) &middot; Embedded Termination/Extension Provisions &amp; FX Extension Boundaries</div>
+      <h1>早期終了・解約・延長条項（組込条項）と FX 実務商品の CDM 拡張境界（<code>TerminationProvision</code> / <code>EarlyTerminationProvision</code> / <code>CancelableProvision</code> / <code>ExtendibleProvision</code> / <code>nonStandardisedTerms</code>）</h1>
+      <p class="lesson-subtitle">
+        全 19 レッスンの総仕上げとなる Lesson 0019 では、標準 FX 商品（Lesson 0004〜0018）の外側にある 2 つの実務境界を一次ソース（<code>rosetta-source</code>）から整理します。前半では、長期為替予約や仕組取引に組み込まれる <strong>早期終了・解約・延長条項（組込条項／特約）</strong>（<code>EconomicTerms -&gt; terminationProvision</code>：<code>EarlyTerminationProvision</code>・<code>CancelableProvision</code>・<code>ExtendibleProvision</code>・<code>EvergreenProvision</code>・<code>RecallProvision</code>）の構造、<code>TradableProduct -&gt; ancillaryParty</code> との連動制約、および権利行使イベントの挙動を検証します。後半では、フロント実務で頻出する <strong>Window Forward（期間指定先渡）・FX Digital（バイナリー／タッチ）・TARF（Target Accrual Redemption Forward）</strong> を題材に、CDM 標準スキーマで表現できる範囲と未対応ギャップを切り分け、<code>nonStandardisedTerms</code>・<code>ProductTaxonomy</code>・自社拡張の設計指針を確立します。
+      </p>
+    </header>
+
+    <div class="callout callout-mission">
+      <div class="callout-title">🎯 このレッスンの到達ゴール（Missionへの接続）</div>
+      <p style="margin-bottom: 0;">
+        ① <code>TerminationProvision</code> の 5 条項排他制約（<code>required choice</code>）と、時価決済型の <code>EarlyTerminationProvision</code>（Mandatory / Optional）対 無償・固定フィー解約型の <code>CancelableProvision</code>・延長型の <code>ExtendibleProvision</code> の使い分けを設計でき、② 組込終了・延長条項の行使時に <code>Create_Exercise</code> が使えない一次ソース上の理由と <code>EventIntentEnum</code> / <code>Qualify_*</code> 関数の挙動を説明でき、③ Window Forward・FX Digital・TARF のそれぞれについて <code>rosetta-source</code> の実装範囲と未対応箇所を客観的に判定し、④ <code>economicTerms -&gt; nonStandardisedTerms = True</code> と <code>ProductTaxonomy</code> の制約（<code>PrimaryAssetClass</code>・<code>TaxonomyType</code>）を満たしながらコアモデルを壊さない拡張境界をレビューできるようになります。
+      </p>
+    </div>
+
+    <!-- Section 1: Overview & Interactive Explorer -->
+    <section>
+      <h2>1. 早期終了・解約・延長条項（組込条項）と CDM 拡張境界の全体像</h2>
+      <p>
+        これまでのレッスンで学んだ <code>SettlementPayout</code>（Spot / Forward / Swap / NDF / NDS）や <code>OptionPayout</code>（Vanilla / NDO / Asian / Barrier / Gap）は、CDM の標準スキーマ内でペイオフ構造とライフサイクルを広くカバーできます。一方、実際の FX デスクや法人セールスの現場では、次の 2 種類の要件に必ず直面します。
+      </p>
+      <ul>
+        <li><strong>① 契約に組み込まれた終了・延長条項（組込条項／特約：Embedded Provisions）</strong>：長期 FX Forward の信用リスク管理のために「3 年時点で時価決済により強制／任意終了するブレイク条項（Break Clause）」を付帯したり、コーポレート向け為替予約に「銀行側の任意解約権（Cancelable 特約）」や「期間延長権（Extendible 特約）」を組み込むケースです。CDM ではこれらを独立した <code>OptionPayout</code> ではなく、<code>EconomicTerms -&gt; terminationProvision</code> としてモデル化します。</li>
+        <li><strong>② CDM 標準スキーマの境界にまたがる FX 実務商品</strong>：受渡期間に幅を持たせる <strong>Window Forward（Flexible Term Forward）</strong>、固定キャッシュを支払う <strong>FX Digital（Binary / One-Touch / No-Touch）</strong>、累積利益上限で残存期日が自動消滅する <strong>TARF（Target Accrual Redemption Forward）</strong> は、現行 <code>rosetta-source</code> において「一部のみ表現可能」「スキーマ定義と制約・Ingest 関数にギャップあり」「パス依存累積ロジックが未モデル化」という 3 段階の境界に位置しています。</li>
+      </ul>
+
+      <div class="callout">
+        <div class="callout-title">共通ケース：Bank A &harr; 事業会社 Corp X の長期ヘッジ契約と FX 仕組商品レビュー</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>ケース 1（早期終了・ブレイク条項の付帯）</strong>：5 年物 USD/JPY FX Forward（想定元本 USD 20M）に対し、信用リスク軽減のため「2 年時点で双方に時価決済による早期終了権（Mutual Optional Early Termination）、3 年時点で強制早期終了（Mandatory Early Termination）」を付帯する。</li>
+          <li><strong>ケース 2（期間指定先渡：Window Forward）</strong>：輸出企業 Corp X との間で、2026-10-01〜2026-10-31 の任意営業日に USD 10M を @150.00 で売る（最小引出額 USD 500K、通知は 09:00〜15:00 東京時間、T+2 受渡）契約を Booking する。</li>
+          <li><strong>ケース 3（FX Digital &amp; TARF の拡張判断）</strong>：GBP/USD One-Touch Digital（トリガー 1.3200 到達で GBP 1M 支払・満期後払い）と、毎月 Fixing × 12 回の USD/JPY TARF（1x/2x レバレッジ・累積利益上限 300 pips 到達で残存期日自動消滅）を CDM 基盤へ取り込む際の設計境界を決定する。</li>
+        </ul>
+      </div>
+
+      <h3>1-1. トップダウン型階層＆一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の 5 つの階層をクリックし、右側のタブで <code>.rosetta</code> 一次ソース定義と実務設計の要点を確認してください。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="l1-econ-terms">
+            <span class="node-level">Layer 1 &middot; Product Boundary</span>
+            <span class="node-name">NonTransferableProduct / EconomicTerms</span>
+            <span class="node-ja">terminationProvision と nonStandardisedTerms</span>
+          </button>
+          <div class="tree-arrow">&darr; economicTerms -&gt; terminationProvision (0..1)</div>
+
+          <button class="tree-node-btn" data-node="l2-early-term">
+            <span class="node-level">Layer 2 &middot; Fair Value Break</span>
+            <span class="node-name">TerminationProvision / EarlyTerminationProvision</span>
+            <span class="node-ja">5 条項の排他と時価決済型ブレイク条項</span>
+          </button>
+          <div class="tree-arrow">&darr; Walk-away / Extension &amp; AncillaryRoleEnum</div>
+
+          <button class="tree-node-btn" data-node="l3-cancel-extend">
+            <span class="node-level">Layer 3 &middot; Cancel / Extend</span>
+            <span class="node-name">CancelableProvision / ExtendibleProvision / TradableProduct</span>
+            <span class="node-ja">無償取消・延長条項と付随当事者の連動制約</span>
+          </button>
+          <div class="tree-arrow">&darr; Exercise / Termination / Amendment Events</div>
+
+          <button class="tree-node-btn" data-node="l4-lifecycle">
+            <span class="node-level">Layer 4 &middot; Provision Lifecycle</span>
+            <span class="node-name">EventIntentEnum / Create_Exercise / Qualify_*</span>
+            <span class="node-ja">組込条項行使時の命令構成と判定関数の境界</span>
+          </button>
+          <div class="tree-arrow">&darr; Window Forward / FX Digital / TARF</div>
+
+          <button class="tree-node-btn" data-node="l5-fx-boundary">
+            <span class="node-level">Layer 5 &middot; FX Extension Boundary</span>
+            <span class="node-name">SettlementDate / FeaturePayment / ProductTaxonomy</span>
+            <span class="node-ja">FX 実務商品 3 類型のギャップと自社拡張の設計境界</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">実務マッピングの要点</button>
+          </div>
+
+          <!-- Node 1 -->
+          <div class="node-detail-card" data-node-content="l1-econ-terms" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>product-template-type.rosetta (L30-L50, L307-L315)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">EconomicTerms</span>:
+    effectiveDate <span class="ty">AdjustableOrRelativeDate</span> (0..1)
+    effectiveTime <span class="ty">DirectOrRelativeTime</span> (0..1)
+    terminationDate <span class="ty">AdjustableOrRelativeDate</span> (0..1)
+    terminationTime <span class="ty">DirectOrRelativeTime</span> (0..1)
+    dateAdjustments <span class="ty">BusinessDayAdjustments</span> (0..1)
+    payout <span class="ty">Payout</span> (1..*)
+    terminationProvision <span class="ty">TerminationProvision</span> (0..1)
+    calculationAgent <span class="ty">CalculationAgent</span> (0..1)
+    nonStandardisedTerms <span class="ty">boolean</span> (0..1)
+    collateral <span class="ty">Collateral</span> (0..1)
+
+<span class="kw">type</span> <span class="ty">NonTransferableProduct</span>:
+    <span class="mt">[metadata key]</span>
+    identifier <span class="ty">ProductIdentifier</span> (0..*)
+    taxonomy <span class="ty">ProductTaxonomy</span> (0..*)
+    economicTerms <span class="ty">EconomicTerms</span> (1..1)
+
+    <span class="kw">condition</span> PrimaryAssetClass:
+        <span class="kw">if</span> economicTerms -&gt; nonStandardisedTerms = True
+        <span class="kw">then</span> taxonomy -&gt; primaryAssetClass <span class="kw">exists</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>EconomicTerms</code> は <code>payout (1..*)</code> に加えて、契約全体の終了・延長条項（<code>terminationProvision (0..1)</code>）と、CDM 標準スキーマで網羅できない追加経済条件の有無を示す <code>nonStandardisedTerms (0..1)</code> を保持します。
+              </p>
+              <ul>
+                <li><strong><code>nonStandardisedTerms = True</code> 時の必須連動</strong>：<code>NonTransferableProduct -&gt; condition PrimaryAssetClass</code> により、<code>taxonomy</code> 内に <code>primaryAssetClass</code>（FX では <code>AssetClassEnum -&gt; ForeignExchange</code>）を必ず設定する必要があります。</li>
+                <li><strong>単一スロット制約</strong>：<code>terminationProvision</code> は <code>(0..1)</code> かつ内部が <code>required choice</code> のため、1 取引の <code>EconomicTerms</code> に格納できる終了・延長条項のカテゴリは 1 種類に限られます。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 2 -->
+          <div class="node-detail-card" data-node-content="l2-early-term" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>product-template-type.rosetta (L519-L530, L564-L601, L655-L664)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">TerminationProvision</span>:
+    cancelableProvision <span class="ty">CancelableProvision</span> (0..1)
+    earlyTerminationProvision <span class="ty">EarlyTerminationProvision</span> (0..1)
+    evergreenProvision <span class="ty">EvergreenProvision</span> (0..1)
+    extendibleProvision <span class="ty">ExtendibleProvision</span> (0..1)
+    recallProvision <span class="ty">RecallProvision</span> (0..1)
+
+    <span class="kw">condition</span> TerminationProvisionChoice:
+        <span class="kw">required choice</span> cancelableProvision, extendibleProvision,
+            evergreenProvision, earlyTerminationProvision, recallProvision
+
+<span class="kw">type</span> <span class="ty">EarlyTerminationProvision</span>:
+    <span class="mt">[metadata key]</span>
+    mandatoryEarlyTermination <span class="ty">MandatoryEarlyTermination</span> (0..1)
+    mandatoryEarlyTerminationDateTenor <span class="ty">Period</span> (0..1)
+    optionalEarlyTermination <span class="ty">OptionalEarlyTermination</span> (0..1)
+    optionalEarlyTerminationParameters <span class="ty">ExercisePeriod</span> (0..1)
+
+    <span class="kw">condition</span> MandatoryEarlyTermination:
+        (mandatoryEarlyTermination <span class="kw">exists</span> <span class="kw">or</span> optionalEarlyTermination <span class="kw">exists</span>)
+            <span class="kw">or</span> (mandatoryEarlyTermination <span class="kw">exists</span> <span class="kw">and</span> optionalEarlyTermination <span class="kw">exists</span>)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>EarlyTerminationProvision</code> は、契約を途中で終了する際に<strong>公正時価（Fair Value）を当事者間で決済するブレイク条項</strong>です。
+              </p>
+              <ul>
+                <li><strong>Mandatory と Optional の共存が可能</strong>：<code>TerminationProvision</code> レベルでは 5 カテゴリが排他ですが、<code>EarlyTerminationProvision</code> の内側では <code>mandatoryEarlyTermination</code> と <code>optionalEarlyTermination</code> を両方同時に設定できます（例：2 年目 Optional Break＋3 年目 Mandatory Break）。</li>
+                <li><strong>Mandatory 側の必須 3 要素</strong>：<code>mandatoryEarlyTerminationDate</code>・<code>calculationAgent</code>・<code>cashSettlement</code>（<code>SettlementTerms</code>）のすべてが <code>(1..1)</code> 必須です。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 3 -->
+          <div class="node-detail-card" data-node-content="l3-cancel-extend" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>product-template-type.rosetta (L368-L402, L475-L495, L539-L554)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">CancelableProvision</span> <span class="kw">extends</span> <span class="ty">BuyerSeller</span>:
+    exerciseNotice <span class="ty">ExerciseNotice</span> (0..1)
+    followUpConfirmation <span class="ty">boolean</span> (1..1)
+    cancelableProvisionAdjustedDates <span class="ty">CancelableProvisionAdjustedDates</span> (0..1)
+    initialFee <span class="ty">Transfer</span> (0..1)
+    callingParty <span class="ty">CallingPartyEnum</span> (0..1)
+    effectiveDate <span class="ty">AdjustableOrRelativeDates</span> (0..1)
+    effectivePeriod <span class="ty">Period</span> (0..1)
+    exerciseTerms <span class="ty">ExerciseTerms</span> (1..1)
+    <span class="kw">condition</span> EffectiveDate:
+        <span class="kw">optional choice</span> effectiveDate, effectivePeriod
+
+<span class="kw">type</span> <span class="ty">ExtendibleProvision</span> <span class="kw">extends</span> <span class="ty">BuyerSeller</span>:
+    exerciseNotice <span class="ty">ExerciseNotice</span> (0..1)
+    followUpConfirmation <span class="ty">boolean</span> (0..1)
+    extendibleProvisionAdjustedDates <span class="ty">ExtendibleProvisionAdjustedDates</span> (0..1)
+    extensionTerm <span class="ty">RelativeDateOffset</span> (0..1)
+    exerciseTerms <span class="ty">ExerciseTerms</span> (1..1)
+
+<span class="cm">// TradableProduct 側の双方向整合制約（抜粋）</span>
+<span class="kw">condition</span> ExerciseNoticeReceiverPartyCancelableProvision:
+    <span class="kw">if</span> product -&gt; economicTerms -&gt; terminationProvision -&gt; cancelableProvision
+            -&gt; exerciseNotice -&gt; exerciseNoticeReceiver <span class="kw">exists</span>
+    <span class="kw">then</span> ancillaryParty -&gt; role <span class="kw">contains</span>
+            AncillaryRoleEnum -&gt; ExerciseNoticeReceiverPartyCancelableProvision ...</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>CancelableProvision</code>（無償・固定フィー解約）と <code>ExtendibleProvision</code>（期間延長権）はいずれも <code>BuyerSeller</code> を継承し、<code>buyer</code> が取消権／延長権の保有者、<code>exerciseTerms (1..1)</code> が行使スタイルや期日を定義します。
+              </p>
+              <ul>
+                <li><strong><code>AncillaryRoleEnum</code> の厳密な双方向チェック</strong>：<code>exerciseNoticeReceiver</code> や <code>calculationAgentParty</code> を指定した場合、外側の <code>TradableProduct -&gt; ancillaryParty</code> に同じ <code>AncillaryRoleEnum</code> 値（例：<code>ExerciseNoticeReceiverPartyCancelableProvision</code>）を登録しないとバリデーションエラーになります。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 4 -->
+          <div class="node-detail-card" data-node-content="l4-lifecycle" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-enum.rosetta (L37, L44-L46), event-common-type.rosetta (L133-L144), event-common-func.rosetta (L541-L542)</span>
+              </div>
+              <pre><code><span class="kw">enum</span> <span class="ty">EventIntentEnum</span>:
+    EarlyTerminationProvision <span class="cm">// EarlyTerminationProvision による全額終了</span>
+    OptionExercise            <span class="cm">// OptionPayout の行使（組込条項は対象外と注記）</span>
+    OptionalExtension         <span class="cm">// ExtendibleProvision による延長</span>
+    OptionalCancellation      <span class="cm">// CancelableProvision による取消</span>
+
+<span class="kw">type</span> <span class="ty">ExerciseInstruction</span>:
+    exerciseQuantity <span class="ty">PrimitiveInstruction</span> (1..1)
+    exerciseOption <span class="ty">Payout</span> (0..1) <span class="mt">[metadata reference]</span>
+    <span class="kw">condition</span> IsOptionPayout:
+        <span class="kw">if</span> exerciseOption <span class="kw">exists</span>
+        <span class="kw">then</span> exerciseOption <span class="kw">switch</span> OptionPayout <span class="kw">then</span> item <span class="kw">exists</span>, <span class="kw">default</span> False
+
+<span class="cm">// Create_Exercise（event-common-func.rosetta:L541-L542）</span>
+<span class="kw">condition</span> OptionPayoutExists:
+    optionPayout <span class="kw">exists</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>ExerciseInstruction</code> と <code>Create_Exercise</code> は <strong><code>OptionPayout</code> 専用</strong>であり、<code>SettlementPayout</code> に付帯した <code>TerminationProvision</code> の行使には適用できません。
+              </p>
+              <ul>
+                <li><strong>実務上の命令構成</strong>：早期終了・取消は <code>QuantityChange (Replace -&gt; 0.0</code> または減額<code>)</code>＋<code>Transfer</code>（時価決済額／行使フィー）、期間延長や期日前倒しは <code>TermsChange</code>（または <code>Split</code>＋<code>TermsChange</code>）で構成します。</li>
+                <li><strong>Qualification 関数の注意点</strong>：<code>Qualify_Termination</code> は <code>intent is absent</code> を要求するため、<code>intent: EarlyTerminationProvision</code> を付与すると <code>Qualify_Termination</code> は <code>False</code> になり、専用の <code>Qualify_EarlyTerminationProvision</code> 等も現行未定義です。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 5 -->
+          <div class="node-detail-card" data-node-content="l5-fx-boundary" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>product-common-settlement-type.rosetta (L249-L267), base-staticdata-asset-common-type.rosetta (L89-L99), product-qualification-func.rosetta (L1794-L1808)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">SettlementDate</span>:
+    adjustableOrRelativeDate <span class="ty">AdjustableOrAdjustedOrRelativeDate</span> (0..1)
+    valueDate <span class="ty">date</span> (0..1)
+    adjustableDates <span class="ty">AdjustableDates</span> (0..1)
+    businessDateRange <span class="ty">BusinessDateRange</span> (0..1) <span class="cm">// Window Forward の連続営業日幅</span>
+    ...
+    <span class="kw">condition</span> DateChoice:
+        <span class="kw">optional choice</span> adjustableOrRelativeDate, valueDate, adjustableDates, businessDateRange
+
+<span class="kw">func</span> <span class="fn">Qualify_ForeignExchange_SimpleExotic_Digital</span>:
+    <span class="kw">alias</span> optionPayout: economicTerms -&gt; payout <span class="kw">only-element as</span> <span class="ty">OptionPayout</span>
+    <span class="kw">set</span> is_product:
+        Qualify_AssetClass_ForeignExchange(economicTerms)
+            <span class="kw">and</span> optionPayout <span class="kw">exists</span>
+            <span class="kw">and</span> optionPayout -&gt; feature -&gt; barrier <span class="kw">exists</span>
+            <span class="kw">and</span> optionPayout -&gt; strike <span class="kw">is absent</span>
+
+<span class="kw">type</span> <span class="ty">ProductTaxonomy</span> <span class="kw">extends</span> <span class="ty">Taxonomy</span>:
+    primaryAssetClass <span class="ty">AssetClassEnum</span> (0..1)
+    secondaryAssetClass <span class="ty">AssetClassEnum</span> (0..*)
+    <span class="kw">condition</span> TaxonomyType:
+        <span class="kw">required choice</span> source, primaryAssetClass, secondaryAssetClass</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                標準スキーマの境界を超える FX 実務商品では、既存型の流用可能範囲を見極めた上で <code>nonStandardisedTerms = True</code> と <code>ProductTaxonomy</code> による分類付与を行います。
+              </p>
+              <ul>
+                <li><strong><code>ProductTaxonomy</code> の配列分離ルール</strong>：<code>condition TaxonomyType</code> により <code>source</code> と <code>primaryAssetClass</code> は同一要素内に併記できません。そのため、<code>taxonomy</code> 配列には <code>{ "primaryAssetClass": "ForeignExchange" }</code> と <code>{ "source": "Other", "value": { "name": "FX_TARF" } }</code> を別要素として並べます。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: TerminationProvision Deep Dive -->
+    <section>
+      <h2>2. <code>TerminationProvision</code> の 5 条項と FX 契約での使い分け</h2>
+      <p>
+        デリバティブ実務における「途中終了・期間延長」の契約条項は、終了時に <strong>時価（Fair Value）を精算するか否か</strong>、および <strong>当事者の任意（Optional）か義務（Mandatory）か</strong> によって経済的性質がまったく異なります。CDM は <code>EconomicTerms -&gt; terminationProvision</code>（<span class="cite-badge">product-template-type.rosetta:L45</span>）配下の <code>TerminationProvision</code>（<span class="cite-badge">product-template-type.rosetta:L655-L664</span>）でこれらを 5 つの型に分類し、<code>condition TerminationProvisionChoice</code>（<code>L662-L663</code>）で <strong>5 者択一の <code>required choice</code></strong> としています。
+      </p>
+
+      <h3>2-1. 5 条項の比較と FX 実務での適用可否</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 21%;">条項型名（一次ソース）</th>
+            <th style="width: 17%;">経済的性質・決済方法</th>
+            <th style="width: 26%;">主要属性・必須制約</th>
+            <th style="width: 36%;">FX 実務での適用と注意点</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong><code>EarlyTerminationProvision</code></strong><br /><code>product-template-type.rosetta:L519-L530</code></td>
+            <td><strong>時価決済型</strong>（Fair Value Settlement）<br />強制（Mandatory）／任意（Optional）</td>
+            <td><code>mandatoryEarlyTermination</code>（<code>L564-L574</code>）と <code>optionalEarlyTermination</code>（<code>L584-L601</code>）の<strong>少なくとも一方必須</strong>（両方同時指定も可：<code>condition MandatoryEarlyTermination</code> <code>L527-L529</code>）。</td>
+            <td>長期 FX Forward・仕組為替の信用リスク軽減用 <strong>Break Clause</strong>（例：2Y Optional Break / 3Y Mandatory Break）。Mandatory 側は <code>mandatoryEarlyTerminationDate</code>・<code>calculationAgent</code>・<code>cashSettlement</code> がすべて <code>(1..1)</code> 必須。</td>
+          </tr>
+          <tr>
+            <td><strong><code>CancelableProvision</code></strong><br /><code>product-template-type.rosetta:L475-L495</code></td>
+            <td><strong>無償／固定フィー解約型</strong>（Walk-away Cancellation：時価は精算しない）</td>
+            <td><code>BuyerSeller</code> を継承。<code>followUpConfirmation (1..1)</code> と <code>exerciseTerms (1..1)</code> が必須。<code>effectiveDate</code> と <code>effectivePeriod</code> は <code>optional choice</code>（<code>condition EffectiveDate</code> <code>L490-L491</code>）。</td>
+            <td><strong>Cancelable FX Forward</strong>（銀行が一定期日に無償または事前合意の <code>exerciseFee</code> / <code>initialFee</code> で契約を取消できる権利付き為替予約）。取消権保有者が <code>buyer</code>。</td>
+          </tr>
+          <tr>
+            <td><strong><code>ExtendibleProvision</code></strong><br /><code>product-template-type.rosetta:L539-L554</code></td>
+            <td><strong>期間延長オプション型</strong>（契約終了日の延長）</td>
+            <td><code>BuyerSeller</code> を継承。<code>exerciseTerms (1..1)</code> が必須（<code>followUpConfirmation</code> は <code>0..1</code>）。<code>ExtensionEvent</code> の <code>condition FpML_ird_42</code>（<code>L562-L563</code>）で <code>adjustedExerciseDate &lt; adjustedExtendedTerminationDate</code>（厳密な不等号）。</td>
+            <td><strong>Extendible FX Forward</strong>（満期前に行使することで、同レートまたは合意条件で受渡日を延長できる契約）。延長権保有者が <code>buyer</code>、延長幅は <code>extensionTerm</code> または <code>extendibleProvisionAdjustedDates</code> で表現。</td>
+          </tr>
+          <tr>
+            <td><strong><code>EvergreenProvision</code></strong><br /><code>product-template-type.rosetta:L892-L899</code></td>
+            <td><strong>自動延長型</strong>（停止通知まで自動ロール）</td>
+            <td><code>noticePeriod (1..1)</code> と <code>extensionFrequency (1..1)</code> が必須。<code>finalPeriodFeeAdjustment (0..1)</code>。</td>
+            <td>主に Repo・証券貸借（Open / Evergreen Repo）向け。通常の相対 OTC FX には原則使用しない。</td>
+          </tr>
+          <tr>
+            <td><strong><code>RecallProvision</code></strong><br /><code>product-template-type.rosetta:L666-L670</code></td>
+            <td><strong>貸株リコール型</strong>（貸手による返還請求）</td>
+            <td><code>isRecallable (1..1)</code>、<code>issuanceCutoffTime</code>、<code>notificationTime</code>、<code>intendedSettlementDate</code>。</td>
+            <td>証券貸借（Securities Lending）専用であり、FX 取引では使用しない。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>2-2. <code>EarlyTerminationProvision</code> の詳細構造と日付整合制約</h3>
+      <p>
+        長期為替デリバティブのクレジット管理（CVA / 信用枠圧縮）で実務利用頻度が高い <code>EarlyTerminationProvision</code> には、次の 2 つのサブ構造と厳密な日付順序制約（FpML 由来ルール）が定義されています。
+      </p>
+      <ul>
+        <li><strong><code>OptionalEarlyTermination</code>（任意早期終了：<span class="cite-badge">product-template-type.rosetta:L584-L601</span>）</strong>：
+          <ul>
+            <li>権利保有者の指定は、片側のみの場合は <code>singlePartyOption: BuyerSeller (0..1)</code>、双方に終了権がある場合は <code>mutualEarlyTermination: boolean (0..1)</code>（<code>true</code>）で表現します。</li>
+            <li><code>exerciseTerms (1..1)</code> が必須のため、European / Bermuda / American の行使スタイルや行使通知締切時刻（<code>expirationTime</code>・<code>expirationTimeType</code>）を <code>OptionPayout</code> と同じ <code>ExerciseTerms</code> 型（<code>L702-L755</code>）で記述します。</li>
+            <li>調整済み日付一覧 <code>optionalEarlyTerminationAdjustedDates -&gt; earlyTerminationEvent</code>（<code>EarlyTerminationEvent</code>：<code>L506-L518</code>）では、3 つの制約により <strong><code>adjustedExerciseDate</code> &le; <code>adjustedEarlyTerminationDate</code></strong>（<code>FpML_ird_39</code>）、<strong><code>adjustedExerciseDate</code> &le; <code>adjustedCashSettlementValuationDate</code></strong>（<code>FpML_ird_40</code>）、<strong><code>adjustedCashSettlementValuationDate</code> &le; <code>adjustedCashSettlementPaymentDate</code></strong>（<code>FpML_ird_41</code>）の順序が強制されます。</li>
+          </ul>
+        </li>
+        <li><strong><code>MandatoryEarlyTermination</code>（強制早期終了：<span class="cite-badge">product-template-type.rosetta:L564-L582</span>）</strong>：
+          <ul>
+            <li>権利行使の選択余地がないため <code>exerciseTerms</code> は持たず、<code>mandatoryEarlyTerminationDate (1..1)</code>・<code>calculationAgent (1..1)</code>・<code>cashSettlement (1..1)</code> の 3 属性がすべて必須です。</li>
+            <li>調整済み日付 <code>mandatoryEarlyTerminationAdjustedDates</code>（<code>L576-L582</code>）では、<code>condition FpML_ird_44</code> により <strong><code>adjustedEarlyTerminationDate</code> &le; <code>adjustedCashSettlementValuationDate</code> &le; <code>adjustedCashSettlementPaymentDate</code></strong> が強制されます。</li>
+          </ul>
+        </li>
+      </ul>
+
+      <h3>2-3. <code>TradableProduct -&gt; ancillaryParty</code> との双方向連動制約</h3>
+      <p>
+        Lesson 0002 で学んだとおり、<code>Product</code> 内部には銀行名（LEI）などの実体 <code>Party</code> を直書きせず、抽象ロールで指定して外側の <code>TradableProduct -&gt; ancillaryParty</code> に紐づけます。<code>TerminationProvision</code> で行使通知の受取先（<code>exerciseNotice -&gt; exerciseNoticeReceiver</code>）や独立計算代理人（<code>calculationAgent -&gt; calculationAgentParty</code>）を指定する場合、<code>TradableProduct</code>（<span class="cite-badge">product-template-type.rosetta:L368-L402</span>）および各条項型に定義された <strong>双方向制約</strong> により、以下の <code>AncillaryRoleEnum</code>（<span class="cite-badge">base-staticdata-party-enum.rosetta:L138-L147</span>）を厳密に一致させる必要があります。
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 28%;"><code>TerminationProvision</code> 側の属性</th>
+            <th style="width: 38%;">必須となる <code>AncillaryRoleEnum</code> 値</th>
+            <th style="width: 34%;">一次ソース制約名（<code>product-template-type.rosetta</code>）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>optionalEarlyTermination -&gt; exerciseNotice -&gt; exerciseNoticeReceiver</code></td>
+            <td><code>ExerciseNoticeReceiverPartyOptionalEarlyTermination</code></td>
+            <td><code>ExerciseNoticeReceiverPartyOptionalEarlyTermination</code>（<code>L368-L372</code>）<br /><code>OptionalEarlyTerminationExerciseNoticeReceiverParty</code>（<code>L595-L597</code>）</td>
+          </tr>
+          <tr>
+            <td><code>cancelableProvision -&gt; exerciseNotice -&gt; exerciseNoticeReceiver</code></td>
+            <td><code>ExerciseNoticeReceiverPartyCancelableProvision</code></td>
+            <td><code>ExerciseNoticeReceiverPartyCancelableProvision</code>（<code>L374-L378</code>）<br /><code>CancelableProvisionExerciseNoticeReceiverParty</code>（<code>L493-L495</code>）</td>
+          </tr>
+          <tr>
+            <td><code>extendibleProvision -&gt; exerciseNotice -&gt; exerciseNoticeReceiver</code></td>
+            <td><code>ExerciseNoticeReceiverPartyExtendibleProvision</code></td>
+            <td><code>ExerciseNoticeReceiverPartyExtendibleProvision</code>（<code>L380-L384</code>）<br /><code>ExtendibleProvisionExerciseNoticeReceiverParty</code>（<code>L552-L554</code>）</td>
+          </tr>
+          <tr>
+            <td><code>optionalEarlyTermination -&gt; calculationAgent -&gt; calculationAgentParty</code></td>
+            <td><code>CalculationAgentOptionalEarlyTermination</code></td>
+            <td><code>CalculationAgentOptionalEarlyTermination</code>（<code>L392-L396</code>）<br /><code>MandatoryEarlyTerminationCalculationAgent</code>（<code>L599-L601</code> ※）</td>
+          </tr>
+          <tr>
+            <td><code>mandatoryEarlyTermination -&gt; calculationAgent -&gt; calculationAgentParty</code></td>
+            <td><code>CalculationAgentMandatoryEarlyTermination</code></td>
+            <td><code>CalculationAgentMandatoryEarlyTermination</code>（<code>L398-L402</code>）<br /><code>MandatoryEarlyTerminationCalculationAgent</code>（<code>L572-L574</code>）</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-warning">
+        <div class="callout-title">一次ソース読解の補足：<code>TerminationProvision</code> まわりの注意点 2 点</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>① 複数カテゴリの併存不可</strong>：<code>TerminationProvision</code> は 5 条項の <code>required choice</code>（<code>product-template-type.rosetta:L662-L663</code>）であるため、「<code>EarlyTerminationProvision</code>（ブレイク条項）と <code>ExtendibleProvision</code>（延長権）を同一 <code>EconomicTerms</code> に同時付帯する」といった設計は標準スキーマのバリデーションエラーになります。</li>
+          <li><strong>② <code>OptionalEarlyTermination</code> 内の制約名タイポ</strong>：<code>product-template-type.rosetta:L599-L601</code> では、<code>OptionalEarlyTermination</code> 側の計算代理人制約の名前が <code>condition MandatoryEarlyTerminationCalculationAgent</code> と誤記されていますが、条件式の本体は正しく <code>CalculationAgentOptionalEarlyTermination</code> を検証しています。バリデーションエラーログを読む際は制約名に惑わされないよう注意してください。</li>
+        </ul>
+      </div>
+
+      <div class="code-header">
+        <span>ケース 1：5 年物 USD/JPY FX Forward に付帯する Optional（2Y）＋ Mandatory（3Y）EarlyTerminationProvision の JSON 例</span>
+      </div>
+      <pre><code>{
+  "product": {
+    "economicTerms": {
+      "effectiveDate": { "adjustableDate": { "unadjustedDate": "2026-06-30" } },
+      "terminationDate": { "adjustableDate": { "unadjustedDate": "2031-06-30" } },
+      "payout": [
+        {
+          "@type": "cdm.product.template.SettlementPayout",
+          "payerReceiver": { "payer": "Party1", "receiver": "Party2" },
+          "settlementTerms": {
+            "settlementType": "Physical",
+            "settlementDate": { "valueDate": "2031-06-30" }
+          }
+        }
+      ],
+      "terminationProvision": {
+        "earlyTerminationProvision": {
+          "optionalEarlyTermination": {
+            "mutualEarlyTermination": true,
+            "calculationAgent": {
+              "calculationAgentParty": "CalculationAgentOptionalEarlyTermination"
+            },
+            "cashSettlement": {
+              "settlementType": "Cash",
+              "settlementCurrency": { "@data": "USD" }
+            },
+            "exerciseTerms": {
+              "style": "European",
+              "expirationDate": [
+                { "adjustableDate": { "unadjustedDate": "2028-06-28" } }
+              ],
+              "expirationTime": {
+                "hourMinuteTime": "15:00:00",
+                "businessCenter": { "@data": "JPTO" }
+              },
+              "expirationTimeType": "SpecificTime"
+            }
+          },
+          "mandatoryEarlyTermination": {
+            "mandatoryEarlyTerminationDate": { "unadjustedDate": "2029-06-29" },
+            "calculationAgent": {
+              "calculationAgentParty": "CalculationAgentMandatoryEarlyTermination"
+            },
+            "cashSettlement": {
+              "settlementType": "Cash",
+              "settlementCurrency": { "@data": "USD" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "ancillaryParty": [
+    {
+      "role": "CalculationAgentOptionalEarlyTermination",
+      "partyReference": [{ "@ref:external": "bankA" }]
+    },
+    {
+      "role": "CalculationAgentMandatoryEarlyTermination",
+      "partyReference": [{ "@ref:external": "bankA" }]
+    }
+  ]
+}</code></pre>
+    </section>
+
+    <!-- Section 3: Lifecycle Events for Embedded Provisions -->
+    <section>
+      <h2>3. 組込終了・延長条項の行使ライフサイクルと <code>Create_Exercise</code> / <code>Qualify_*</code> の実態</h2>
+      <p>
+        Lesson 0012 で学んだ FX Vanilla Option の権利行使では、<code>PrimitiveInstruction -&gt; exercise</code>（<code>ExerciseInstruction</code>）と <code>Create_Exercise</code> を使用しました。では、<code>SettlementPayout</code> に付帯した <code>EarlyTerminationProvision</code>・<code>CancelableProvision</code>・<code>ExtendibleProvision</code> を実際に行使するとき、CDM のライフサイクルイベントはどう構成すべきでしょうか。
+      </p>
+
+      <h3>3-1. 推奨設計：<code>ExerciseInstruction</code> は使わず、目的別の基本プリミティブで構成する</h3>
+      <p>
+        一次ソースでは、<code>ExerciseInstruction</code> の制約 <code>condition IsOptionPayout</code>（<span class="cite-badge">event-common-type.rosetta:L140-L144</span>）および <code>Create_Exercise</code> の制約 <code>condition OptionPayoutExists</code>（<span class="cite-badge">event-common-func.rosetta:L541-L542</span>）により、<strong><code>exercise</code> プリミティブは <code>OptionPayout</code> 専用の遷移関数</strong>として定義されています。さらに <code>EventIntentEnum</code>（<span class="cite-badge">event-common-enum.rosetta:L37, L44-L46</span>）の注釈でも、<code>OptionExercise</code> は「<code>OptionPayout</code> 以外のペイアウトに付帯した早期終了・解約特約には使わない」と明記され、専用の 3 つの <code>intent</code> 値が用意されています。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 22%;">行使する組込条項（特約）</th>
+            <th style="width: 22%;">対応する <code>EventIntentEnum</code></th>
+            <th style="width: 28%;">推奨される <code>PrimitiveInstruction</code> 構成</th>
+            <th style="width: 28%;"><code>Qualify_*</code> 関数の挙動と注意点</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong><code>EarlyTerminationProvision</code></strong><br />（Mandatory / Optional ブレイクによる全額終了・時価決済）</td>
+            <td><code>EarlyTerminationProvision</code><br />（<code>event-common-enum.rosetta:L37</code>）</td>
+            <td>単一 <code>Instruction</code> に <code>quantityChange</code>（<code>Replace -&gt; 0.0</code>、終了状態 <code>ClosedStateEnum -&gt; Terminated</code>）＋ 時価決済額の <code>transfer</code>（<code>UnscheduledTransfer</code> <code>transferType: Termination</code> 等）を並列指定。</td>
+            <td><strong>要注意</strong>：<code>Qualify_Termination</code>（<code>event-qualification-func.rosetta:L842-L860</code>）は <code>L854</code> で <code>businessEvent -&gt; intent is absent</code> を要求します。<code>intent: EarlyTerminationProvision</code> を設定すると <code>Qualify_Termination</code> は <code>False</code> になり、かつ <code>Qualify_EarlyTerminationProvision</code> は未定義です。</td>
+          </tr>
+          <tr>
+            <td><strong><code>CancelableProvision</code>（全額・一部取消）</strong><br />（Walk-away 取消＋任意フィー）</td>
+            <td><code>OptionalCancellation</code><br />（<code>event-common-enum.rosetta:L46</code>）<br />※下記検証済みサンプルの差分あり</td>
+            <td>全額取消は <code>quantityChange (Replace -&gt; 0.0)</code>、一部取消は減額後の残高を <code>Replace</code>（または <code>Decrease</code>）し、行使手数料がある場合は <code>transfer</code>（<code>ContingentTransfer</code> <code>transferType: Exercise</code> 等）を併記。</td>
+            <td><code>Qualify_OptionalCancellation</code> は未定義。期日前倒し型の取消には <code>Create_CancellationPrimitiveInstruction</code>（<code>event-common-func.rosetta:L1553-L1579</code>：<code>split</code> で旧取引クローズ＋<code>terminationDate</code> 短縮）と <code>Qualify_Cancellation</code>（<code>event-qualification-func.rosetta:L77-L95</code>）が存在します。</td>
+          </tr>
+          <tr>
+            <td><strong><code>ExtendibleProvision</code></strong><br />（期間延長権の行使）</td>
+            <td><code>OptionalExtension</code><br />（<code>event-common-enum.rosetta:L45</code>）</td>
+            <td>① 同一取引のまま延長：<code>termsChange</code> で <code>economicTerms -&gt; terminationDate</code> と FX の <code>settlementDate -&gt; valueDate</code> を更新（レート調整時は <code>quantityChange</code> 併用）。<br />② 旧取引クローズ＋延長取引生成：<code>split</code>（<code>Create_RollPrimitiveInstruction</code> 類似構成）。</td>
+            <td><code>Qualify_OptionalExtension</code> は未定義。<code>Qualify_Renegotiation</code>（<code>event-qualification-func.rosetta:L571-L586</code>）は <code>intent is absent or ContractTermsAmendment</code> を要求するため、<code>OptionalExtension</code> を付けると <code>False</code> になります。また <code>Qualify_Roll</code>（<code>L652-L672</code>）は <code>collateral exists</code>（Repo 前提）を要求します。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-warning">
+        <div class="callout-title">一次ソース内の実態差分：<code>EventIntentEnum</code> の記述 vs 検証済みテストデータ（<code>exercise-cancellable-option-func</code>）</div>
+        <p style="margin-bottom: 0.5rem;">
+          <code>event-common-enum.rosetta:L44</code> の <code>OptionExercise</code> の注釈は「<code>CancelableProvision</code> 等の組込オプション条項の行使には <code>OptionExercise</code> を使わない」と述べていますが、CDM リポジトリ自身の検証済みテストデータ <code>functions/business-event/exercise/exercise-cancellable-option-func-input.json</code>・<code>output.json</code>（<code>CancelableProvision</code> 付きスワップの一部現金行使：EUR 16,000 &rarr; 12,000、行使キャッシュフロー EUR 2,000）では、<strong><code>intent: "OptionExercise"</code> ＋ <code>quantityChange (Replace -&gt; 12000)</code> ＋ <code>transfer (ContingentTransfer, transferType: Exercise)</code></strong> を設定しています。
+        </p>
+        <p style="margin-bottom: 0;">
+          これは、現行 <code>Qualify_Exercise</code>（<code>event-qualification-func.rosetta:L204-L220</code>）の第 1 分岐（<code>intent = OptionExercise and instruction count = 1 and quantityChange exists and transfer exists</code>）を通過させるための実務的妥協です。自社システムでは <strong>「① <code>EventIntentEnum</code> の厳密な意味（<code>EarlyTerminationProvision</code> / <code>OptionalCancellation</code> / <code>OptionalExtension</code>）を優先し、自社側のイベント分類で処理するか、② 現行の標準 <code>Qualify_*</code> 関数（<code>Qualify_Termination</code> / <code>Qualify_Exercise</code> / <code>Qualify_Renegotiation</code>）への適合を優先するか」</strong> をアーキテクチャ方針として事前に統一しておく必要があります。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 4: FX Real-World Products & CDM Extension Boundaries -->
+    <section>
+      <h2>4. FX 実務商品 3 類型における CDM の表現境界（Window Forward / FX Digital / TARF）</h2>
+      <p>
+        ここからは、為替フロントの Booking システムで頻出するにもかかわらず CDM 標準スキーマだけでは表現しきれない代表的な 3 商品を、<code>rosetta-source</code> の型定義・制約・Qualification・FpML Ingest 出力と突き合わせて検証します。各商品について、まず <strong>CDM 標準スキーマで表現できる核（推奨コア表現）</strong> を押さえ、その上で <strong>一次ソース上の未対応箇所とギャップ</strong> を切り分けます。
+      </p>
+
+      <h3>4-1. Window Forward（期間指定先渡 / Flexible Term Forward / FX Time Option）</h3>
+      <p>
+        <strong>金融実務での意味</strong>：輸出入企業のキャッシュフロー時期の不確実性に対応するため、単一の受渡日ではなく一定期間（例：2026-10-01〜2026-10-31 のウィンドウ期間）内の任意の営業日に、合意済みレートで全額または複数回に分割（Drawdown）して受渡できる為替予約です。FpML では専用要素 <code>&lt;fxFlexibleForward&gt;</code>（検証用入力 <code>fpml-5-10-incomplete-products-fx-derivatives/fx-ex27-flexible-term-forward.xml</code>）で表現されます。
+      </p>
+      <ul>
+        <li><strong>CDM 標準スキーマで表現できる核（コア表現）</strong>：
+          <ul>
+            <li>基本構造は通常の FX Forward と同じく単一の <code>SettlementPayout</code>（物理受渡：<code>settlementType: Physical</code>）とし、<code>settlementTerms -&gt; settlementDate -&gt; businessDateRange</code>（<span class="cite-badge">product-common-settlement-type.rosetta:L255</span>、<span class="cite-badge">base-datetime-type.rosetta:L92-L96</span>）にウィンドウ開始日（<code>startDate</code>）・終了日（<code>endDate</code>）・営業日調整（<code>businessDayConvention</code> / <code>businessCenters</code>）を設定します。</li>
+            <li><code>SettlementDate -&gt; condition DateChoice</code>（<code>product-common-settlement-type.rosetta:L266-L267</code>）により <code>valueDate</code> の代わりに <code>businessDateRange</code> を選択でき、<code>Qualify_ForeignExchange_Spot_Forward</code>（<span class="cite-badge">product-qualification-func.rosetta:L1639-L1651</span>）は <code>cashSettlementTerms is absent</code> のみを検証するため、FX Forward としての商品分類も通過します。</li>
+            <li>引出（Drawdown）時のライフサイクルは、残高減額 <code>QuantityChange (Decrease)</code> と物理受渡 <code>Transfer</code>（または残存額と決済分の <code>Split</code>）で記録可能です。</li>
+          </ul>
+        </li>
+      </ul>
+      <div class="callout callout-warning">
+        <div class="callout-title">一次ソース上の未対応ギャップ（Window Forward）</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>① 引出ルールの属性不在</strong>：FpML <code>&lt;fxFlexibleForward&gt;</code>（<code>fx-ex27-flexible-term-forward.xml</code>）が持つ <code>minimumExecutionAmount</code>（最小引出額）、<code>earliestExecutionTime</code> / <code>latestExecutionTime</code>（引出通知受付時間）、<code>settlementDateOffset</code>（引出通知日から受渡日までの T+2 オフセット）は <code>SettlementPayout</code> に存在しません（<code>PartialExercise</code> / <code>MultipleExercise</code> は <code>OptionPayout -&gt; exerciseTerms</code> 専用）。</li>
+          <li><strong>② FpML Ingest 関数が未実装</strong>：検証出力 <code>ingest/output/fpml-confirmation-to-trade-state/fpml-5-13-incomplete-products-fx-derivatives/fx-ex27-flexible-term-forward.json</code>（全 46 行）を確認すると、<code>tradeIdentifier</code>・<code>tradeDate</code>・<code>party</code> のみが出力され、<strong><code>product</code> と <code>tradeLot</code> が丸ごと空</strong>になっています。</li>
+          <li><strong>実務境界の引き方</strong>：<code>SettlementPayout</code>＋<code>businessDateRange</code> をコアとしつつ、最小引出額・通知時間帯・決済オフセットを落とさないために <code>economicTerms -&gt; nonStandardisedTerms: true</code> を設定し、不足パラメータを拡張層へ保持します。</li>
+        </ul>
+      </div>
+
+      <h3>4-2. FX Digital Option（バイナリー / One-Touch / No-Touch / Double No-Touch）</h3>
+      <p>
+        <strong>金融実務での意味</strong>：満期時点（European Binary / Digital）または期間中（American One-Touch / No-Touch）に為替レートがトリガー水準へ到達（あるいは未到達）した場合に、固定額のキャッシュ（例：GBP 750,000 や GBP 2,000,000）を即時（Immediate）または満期（Deferred）に支払うオプションです。
+      </p>
+      <ul>
+        <li><strong>CDM 標準スキーマで用意されている核（コア表現）</strong>：
+          <ul>
+            <li>商品分類関数 <code>Qualify_ForeignExchange_SimpleExotic_Digital</code>（<span class="cite-badge">product-qualification-func.rosetta:L1794-L1808</span>）が既に定義されており、<strong>「FX 資産クラス ＋ 単一 <code>OptionPayout</code> ＋ <code>feature -&gt; barrier exists</code> ＋ <code>strike is absent</code>」</strong> の 4 条件でデジタルオプションと判定します（ストライクを持つ通常のバリアオプション <code>Qualify_ForeignExchange_SimpleExotic_Barrier</code> <code>L1778-L1792</code> とは <code>strike</code> の有無で識別）。</li>
+            <li>トリガー到達時の固定キャッシュ支払額の受け皿として、<code>TriggerEvent -&gt; featurePayment</code>（<code>FeaturePayment</code>：<span class="cite-badge">observable-event-type.rosetta:L23-L28, L83-L97</span>）に <code>amount</code>・<code>currency</code>・<code>paymentDate</code>・<code>time</code> が定義されています。</li>
+          </ul>
+        </li>
+      </ul>
+      <div class="callout callout-warning">
+        <div class="callout-title">一次ソース上の未解決ギャップと FpML Ingest の実態（FX Digital）</div>
+        <p style="margin-bottom: 0.5rem;">
+          Lesson 0007 の補足でも触れたとおり、FX Digital は「Qualification 関数は存在するが、型制約と Ingest 関数に未解決の課題が残る（<code>incomplete-products-fx-derivatives</code> に分類されている）」典型例です。一次ソースでは次の 4 つのギャップが確認できます。
+        </p>
+        <ul style="margin-bottom: 0;">
+          <li><strong>① <code>OptionPayout -&gt; condition OptionTypePresent</code> との衝突</strong>：<code>product-template-type.rosetta:L196-L198</code> は <code>if underlier as NonTransferableProduct is absent then optionType exists</code> を強制します。<code>underlier</code> が <code>Cash</code> である FX Digital では <code>Call</code> / <code>Put</code> の区別が本来ないにもかかわらず <code>optionType</code> が必須になってしまいます。</li>
+          <li><strong>② <code>FeaturePayment -&gt; payerReceiver</code> の抽象化不整合（共通型由来の間接的課題）</strong>：<code>FeaturePayment</code> 自体（<code>observable-event-type.rosetta:L86</code>）が <code>Product</code> 配下に置かれる型でありながら、抽象ロール <code>PayerReceiver</code>（<code>Party1</code>/<code>Party2</code>）ではなく <code>Party</code> 実体への直接参照（<code>PartyReferencePayerReceiver</code>）を採用しています。そのため FX Digital で固定支払額の格納にこれを使うと、<code>Create_PartyChange</code>（<code>event-common-func.rosetta:L870-L928</code>）が外側の <code>counterparty</code> / <code>party</code> のみを更新して <code>product</code> を書き換えないノベーション時等に、旧当事者への参照切れを引き起こします。</li>
+          <li><strong>③ FpML Ingest 関数の未実装・欠落</strong>：<code>ingest-fpml-confirmation-product-fxdigitaloption-func.rosetta</code>（<code>L91, L130</code>）は FpML の <code>&lt;touch&gt;</code> のみ参照して <code>&lt;trigger&gt;</code> を無視しています。そのため、European Binary の出力 <code>fx-ex14-euro-digital-option.json</code> では <code>underlier</code>・<code>barrier</code>・支払額（GBP 750,000）・<code>tradeLot</code> がすべて欠落し Qualification も発火しません。One-Touch の出力 <code>fx-ex16-one-touch-option.json</code> でも <code>Qualify_ForeignExchange_SimpleExotic_Digital</code> は発火するものの、支払額（GBP 2,000,000）・<code>payoutStyle</code>（Deferred）・<code>direction</code>（AtOrAbove）・<code>optionType</code> が欠落しています。</li>
+          <li><strong>④ 複合条件と支払タイミングの未標準化</strong>：Double No-Touch / Range Digital における複数トリガーの論理結合（AND / OR）や、タッチ時の即時払（Immediate）対 満期払（Deferred）の明示属性が標準化途上です。</li>
+        </ul>
+      </div>
+
+      <h3>4-3. TARF（Target Accrual Redemption Forward / Target Redemption Forward）</h3>
+      <p>
+        <strong>金融実務での意味</strong>：事業会社のヘッジ需要等で広く取引されるパス依存（Path-Dependent）型仕組為替です。複数回の Fixing 期日（例：毎月 &times; 12 回）ごとに為替レート <i>S</i><sub><i>i</i></sub> を観測し、顧客に有利な方向（<i>S</i><sub><i>i</i></sub> &gt; <i>K</i> 等）では 1 倍の想定元本でフォワード決済しつつその利益（またはポイント数）を累積し、不利な方向ではレバレッジ倍率（例：2 倍）でフォワード決済が発生します。そして<strong>顧客側の累積利益が事前に合意したターゲット上限（Target Cap）に到達した時点で、残存する将来の全 Fixing 期日が自動消滅（Target Knock-Out）</strong>します。
+      </p>
+      <div style="margin: 1rem 0; padding: 0.9rem 1.2rem; background: var(--bg-subtle); border-left: 4px solid var(--accent-primary); border-radius: 4px;">
+        <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.4rem;">TARF の累積ターゲット到達判定（例：USD 買・ストライク <i>K</i>、ターゲット上限 <i>C</i><sub>target</sub> の場合）</div>
+        <math display="block">
+          <mrow>
+            <munderover>
+              <mo>&sum;</mo>
+              <mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow>
+              <mi>i</mi>
+            </munderover>
+            <mrow>
+              <mi>max</mi>
+              <mo>(</mo>
+              <msub><mi>S</mi><mi>j</mi></msub>
+              <mo>&minus;</mo>
+              <mi>K</mi>
+              <mo>,</mo>
+              <mn>0</mn>
+              <mo>)</mo>
+            </mrow>
+            <mo>&ge;</mo>
+            <msub><mi>C</mi><mi>target</mi></msub>
+            <mspace width="1em" />
+            <mo>&rArr;</mo>
+            <mspace width="1em" />
+            <mtext>残存期日</mtext>
+            <mspace width="0.3em" />
+            <mrow><mi>i</mi><mo>+</mo><mn>1</mn><mo>,</mo><mo>&hellip;</mo><mo>,</mo><mi>N</mi></mrow>
+            <mspace width="0.3em" />
+            <mtext>が自動消滅（Target Knock-Out）</mtext>
+          </mrow>
+        </math>
+      </div>
+      <ul>
+        <li><strong>CDM 標準スキーマで活用できる周辺基盤（推奨コア表現）</strong>：
+          <ul>
+            <li>取引の外殻・識別子・当事者・ブッキング帰属（<code>Trade</code>・<code>Party</code>・<code>BusinessUnit</code>・<code>NaturalPerson</code>）、法的契約・CSA 担保（<code>LegalAgreement</code>・<code>Collateral</code>）、日次時価評価（<code>valuationHistory</code>）、各期日の Fixing 観測実績（<code>resetHistory</code>）、および確定キャッシュフロー決済履歴（<code>transferHistory</code>）は、<strong>CDM 標準のまま</strong>利用できます。</li>
+            <li>ターゲット到達時の取引終了イベントも、標準の <code>QuantityChange (Replace -&gt; 0.0)</code>（<code>ClosedStateEnum -&gt; Terminated</code>）＋ 最終期日の <code>Transfer</code> でライフサイクル記録できます。</li>
+          </ul>
+        </li>
+      </ul>
+      <div class="callout callout-warning">
+        <div class="callout-title">一次ソース上の明確なモデル境界（TARF は CDM 標準ペイオフの表現範囲外）</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>① 累積ターゲット条件（Accrual / Target Cap）の型が存在しない</strong>：<code>Trigger</code>（<code>observable-event-type.rosetta:L11-L21</code>）は単一時点の市場価格（<code>level</code>）または信用イベント（<code>creditEvents</code>）による判定専用であり、「過去 Fixing の累積和が上限に達したら残存期日を消滅させる」というステートフルな累積判定式は標準スキーマにありません。</li>
+          <li><strong>② ターゲット到達時の端数調整ルール（Cap Method）と非対称レバレッジの不在</strong>：上限到達回に超過分を切り捨てる（Exact Cap）・全額支払う（Full Gain）・支払わない（No Gain）といった約定条件、および 1x/2x 非対称想定元本・EKI（European Knock-In）併設構造を 1 つの <code>EconomicTerms</code> として宣言する標準属性がありません。</li>
+          <li><strong>③ 商品 Qualification の不在</strong>：<code>product-qualification-func.rosetta</code> には TARF 向け関数がなく、複数 <code>OptionPayout</code> を並べた場合は <code>Qualify_AssetClass_ForeignExchange</code>（<code>L172</code>：<code>payout only-element as OptionPayout</code>）も <code>False</code> になります。</li>
+        </ul>
+      </div>
+
+      <h3>4-4. FX 実務商品 3 類型の CDM 適合度・ギャップ比較表</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 18%;">FX 実務商品</th>
+            <th style="width: 24%;">CDM 標準で表現できる範囲</th>
+            <th style="width: 29%;">一次ソース上の未対応・ギャップ</th>
+            <th style="width: 29%;">推奨される設計・拡張アプローチ</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Window Forward</strong><br />（期間指定先渡）</td>
+            <td><code>SettlementPayout</code>＋<code>settlementDate -&gt; businessDateRange</code>（連続営業日幅）、<code>Qualify_ForeignExchange_Spot_Forward</code> 通過。</td>
+            <td>最小引出額・通知受付時間帯・決済オフセット属性なし。FpML Ingest（<code>fx-ex27</code>）は <code>product</code> / <code>tradeLot</code> 未出力。</td>
+            <td><strong>Level 2（標準＋<code>nonStandardisedTerms</code>＋拡張パラメータ）</strong>：<code>SettlementPayout</code> を核にし、引出ルールを自社拡張またはサイドカーで保持。</td>
+          </tr>
+          <tr>
+            <td><strong>FX Digital</strong><br />（Binary / Touch）</td>
+            <td><code>OptionPayout</code>（<code>strike</code> なし）＋<code>feature -&gt; barrier</code>＋<code>FeaturePayment</code>、<code>Qualify_ForeignExchange_SimpleExotic_Digital</code> 定義済み。</td>
+            <td><code>OptionTypePresent</code> 制約との衝突、<code>FeaturePayment</code> の <code>PartyReferencePayerReceiver</code> 不整合、Ingest（<code>fx-ex14/16</code>）の金額・<code>&lt;trigger&gt;</code> 欠落。</td>
+            <td><strong>Level 2〜3（上流改修追随＋制約回避設計）</strong>：コアは <code>OptionPayout</code>＋<code>Barrier</code> に合わせつつ、<code>nonStandardisedTerms: true</code> と拡張属性で支払額・支払タイミング・複合条件を保証。</td>
+          </tr>
+          <tr>
+            <td><strong>TARF</strong><br />（累積目標早期償還為替）</td>
+            <td><code>Trade</code> 外殻・当事者・CSA 担保・<code>resetHistory</code>・<code>transferHistory</code>・<code>valuationHistory</code>・ターゲット到達時の終了イベント。</td>
+            <td>累積利益ターゲット判定・Cap Method（Exact / Full / No Gain）・非対称レバレッジ・専用 Qualification のすべてが未モデル化。</td>
+            <td><strong>Level 3（独自名前空間拡張／サイドカーペイオフ）</strong>：<code>nonStandardisedTerms: true</code>＋<code>ProductTaxonomy</code> を設定し、TARF 固有ペイオフ仕様を独立拡張層へ明確に分離。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 5: nonStandardisedTerms & Extension Architecture Guidelines -->
+    <section>
+      <h2>5. <code>nonStandardisedTerms</code> と FX 向け CDM 拡張設計ガイドライン</h2>
+      <p>
+        CDM は「すべての金融商品のエキゾチック仕様を単一スキーマへ詰め込む」ことではなく、<strong>正規化（Normalisation）・組み合わせ可能性（Composability）・名前空間モジュール化（Modularisation）</strong>によって取引・イベント・担保の共通言語を提供することを設計原則としています（<code>common-domain-model/docs/design-principles.md</code>・<code>namespace.md</code>）。標準スキーマの境界を超える商品を扱う際は、一次ソースに組み込まれた <strong><code>nonStandardisedTerms</code></strong> 機構と 3 階層の拡張方針を使い分けます。
+      </p>
+
+      <h3>5-1. <code>nonStandardisedTerms = True</code> 時の一次ソース必須制約</h3>
+      <p>
+        <code>EconomicTerms -&gt; nonStandardisedTerms</code>（<span class="cite-badge">product-template-type.rosetta:L47</span>）を <code>True</code> に設定すると、標準スキーマに表現されていない追加経済条件が存在することを下流システム（リスク管理・決済・規制報告）へ明示できます。このとき、一次ソース上の <strong>2 つの制約が連鎖して発動する</strong> 点に注意してください。
+      </p>
+      <ol>
+        <li><strong>制約①：<code>NonTransferableProduct -&gt; condition PrimaryAssetClass</code>（<span class="cite-badge">product-template-type.rosetta:L313-L315</span>）</strong><br />
+          <code>if economicTerms -&gt; nonStandardisedTerms = True then taxonomy -&gt; primaryAssetClass exists</code>。<br />
+          標準の <code>Qualify_*</code> 関数による自動分類に頼れないため、少なくとも資産クラス（FX では <code>AssetClassEnum -&gt; ForeignExchange</code>）を <code>taxonomy</code> 内に明示することが必須になります。</li>
+        <li><strong>制約②：<code>ProductTaxonomy -&gt; condition TaxonomyType</code>（<span class="cite-badge">base-staticdata-asset-common-type.rosetta:L89-L99</span>）</strong><br />
+          <code>required choice source, primaryAssetClass, secondaryAssetClass</code>（および <code>if source exists then value exists</code>）。<br />
+          <strong>実務で陥りやすい罠</strong>：1 つの <code>ProductTaxonomy</code> オブジェクトの中に <code>primaryAssetClass: "ForeignExchange"</code> と <code>source: "Other"</code>（自社商品名 <code>value: { name: "FX_TARF" }</code>）を<strong>同時に書くと <code>required choice</code> 違反</strong>になります。<code>taxonomy</code> は多重度 <code>(0..*)</code> の配列であるため、<strong>「資産クラス専用の要素」と「自社／外部タクソノミ専用の要素」を別々の配列要素に分けて記述</strong>するのが正規の書き方です。</li>
+      </ol>
+
+      <div class="code-header">
+        <span>nonStandardisedTerms = true 時に 2 つの制約（PrimaryAssetClass と TaxonomyType）を同時に満たす正規 JSON 例</span>
+      </div>
+      <pre><code>{
+  "product": {
+    "identifier": [
+      {
+        "identifier": { "@scheme": "http://bank-a.example/fx-product-code", "@data": "FX-TARF-1X2X-EKI" },
+        "source": "Other"
+      }
+    ],
+    "taxonomy": [
+      {
+        "primaryAssetClass": "ForeignExchange"
+      },
+      {
+        "source": "Other",
+        "value": {
+          "name": {
+            "@scheme": "http://bank-a.example/product-taxonomy",
+            "@data": "ForeignExchange_Exotic_TARF"
+          }
+        }
+      }
+    ],
+    "economicTerms": {
+      "effectiveDate": { "adjustableDate": { "unadjustedDate": "2026-07-02" } },
+      "terminationDate": { "adjustableDate": { "unadjustedDate": "2027-07-02" } },
+      "payout": [
+        {
+          "@type": "cdm.product.template.SettlementPayout",
+          "payerReceiver": { "payer": "Party1", "receiver": "Party2" },
+          "settlementTerms": {
+            "settlementType": "Cash",
+            "settlementCurrency": { "@data": "JPY" }
+          }
+        }
+      ],
+      "nonStandardisedTerms": true
+    }
+  }
+}</code></pre>
+
+      <div class="callout">
+        <div class="callout-title">補足：<code>product-qualification-func.rosetta</code> における <code>*_NonStandard</code> 関数の現状</div>
+        <p style="margin-bottom: 0;">
+          現行の <code>product-qualification-func.rosetta</code>（<code>L1919-L1959</code>）には <code>Qualify_Equity_Swap_NonStandard</code>・<code>Qualify_Credit_Option_NonStandard</code>・<code>Qualify_Commodity_Option_NonStandard</code> の 3 関数が定義されていますが、<strong>FX 向けの <code>Qualify_ForeignExchange_*_NonStandard</code> は未定義</strong>です。また既存の <code>Qualify_ForeignExchange_*</code> 関数群（<code>L1639-L1838</code>）は <code>nonStandardisedTerms</code> フラグを参照しないため、たとえば <code>SettlementPayout</code> 単一に <code>nonStandardisedTerms: true</code> を付けても <code>Qualify_ForeignExchange_Spot_Forward</code> や <code>Qualify_ForeignExchange_NDF</code> が <code>True</code> を返し得ます。下流処理では <code>calculated: true</code> の ISDA 分類だけでなく、<strong>必ず <code>economicTerms -&gt; nonStandardisedTerms</code> を先に検査して標準商品と仕組商品を分岐</strong>させる設計にしてください。
+        </p>
+      </div>
+
+      <h3>5-2. 自社拡張設計の 3 原則（CDM コアを壊さないアーキテクチャ）</h3>
+      <p>
+        Window Forward・FX Digital・TARF の不足属性を実装へ落とし込む際は、次の 3 原則を守ることで、将来の CDM バージョンアップや外部接続（Trade Repository・CCP・クライアント連携）との互換性を維持できます。
+      </p>
+      <ul>
+        <li><strong>原則 1：CDM 標準名前空間（<code>cdm.*</code>）を直接改変せず、独立名前空間またはサイドカー層へ分離する</strong><br />
+          Rune DSL でスキーマ拡張を行う場合は <code>com.&lt;firm&gt;.cdm.fx.*</code> のような自社名前空間で <code>extends</code> やラッパー型を定義するか、標準 CDM ペイロードと取引 ID（<code>tradeIdentifier</code>）で結合するサイドカー JSON（製品固有パラメータ）として管理します。<code>cdm.product.template</code> 等を直接変更すると、FINOS 上流リリースへの追随コストが急増します。</li>
+        <li><strong>原則 2：イベント・状態・当事者・担保の共通基盤は CDM 標準のまま維持する</strong><br />
+          商品ペイオフが非標準であっても、<code>WorkflowStep</code>・<code>BusinessEvent</code>・<code>TradeState</code>（<code>resetHistory</code> / <code>transferHistory</code> / <code>valuationHistory</code>）・<code>Party</code> / <code>BusinessUnit</code> / <code>NaturalPerson</code>・<code>LegalAgreement</code> / <code>Collateral</code> / <code>PortfolioState</code> は標準構造をそのまま使います。これにより、ポートフォリオ集約・日次時価評価・CSA 担保管理・決済ネッティングの共通パイプラインを標準 FX 商品と共有できます。</li>
+        <li><strong>原則 3：対外連携時に純粋な標準 CDM へ縮退出力（Graceful Degradation）できる境界を保つ</strong><br />
+          自社拡張属性は内部のプライシング・リスク・コンファメーション生成に限定し、規制報告やカウンターパーティ向け標準メッセージへ変換する際は、拡張属性を取り除いた標準 CDM（<code>nonStandardisedTerms: true</code>＋<code>taxonomy</code> 必須付与）としてバリデーションを確実に通過する構造を維持します。</li>
+      </ul>
+
+      <h3>5-3. 全 6 フェーズ・19 レッスン総括マップ（FX データ設計レビュー・チェックリスト）</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 14%;">Phase</th>
+            <th style="width: 24%;">対象レッスン</th>
+            <th style="width: 34%;">中核となる CDM 型・関数</th>
+            <th style="width: 28%;">設計レビュー時の確認ポイント</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Phase 1〜2</strong><br />コア構造・価格数量</td>
+            <td>Lesson 0001〜0003</td>
+            <td><code>WorkflowStep</code> / <code>BusinessEvent</code> / <code>TradeState</code> / <code>Trade</code> / <code>Counterparty</code> / <code>PriceQuantity</code> / <code>derivedQuantity</code></td>
+            <td><code>Product</code> 内の当事者抽象化（<code>Party1</code>/<code>Party2</code>）、三角整合性制約、<code>@key:scoped</code> &harr; <code>@ref:scoped</code> の一致。</td>
+          </tr>
+          <tr>
+            <td><strong>Phase 3</strong><br />FX 商品各論</td>
+            <td>Lesson 0004〜0008</td>
+            <td><code>SettlementPayout</code> / <code>CashSettlementTerms</code> / <code>OptionPayout</code> / <code>AveragingFeature</code> / <code>Barrier</code> / <code>CalculationSchedule</code></td>
+            <td>物理受渡 vs NDF/NDO の <code>cashSettlementTerms</code> 有無、Asian 2 系統の排他、複数レッグ時の <code>only-element</code> 判定影響。</td>
+          </tr>
+          <tr>
+            <td><strong>Phase 4</strong><br />ライフサイクル</td>
+            <td>Lesson 0009〜0014</td>
+            <td><code>Create_BusinessEvent</code> / <code>Create_TradeState</code>（11 段階） / <code>Create_Exercise</code> / <code>Create_Reset</code> / <code>Create_Transfer</code></td>
+            <td>現物オプション行使時の <code>Update_ProductDirection</code>、<code>Split</code> の排他制約、<code>WorkflowStep</code> の <code>New/Correct/Cancel</code> 系譜。</td>
+          </tr>
+          <tr>
+            <td><strong>Phase 5</strong><br />法的契約・担保</td>
+            <td>Lesson 0015</td>
+            <td><code>LegalAgreement</code> / <code>CreditSupportAgreementElections</code> / <code>EligibleCollateralCriteria</code> / <code>Collateral</code></td>
+            <td>ISDA Master・VM/IM CSA と取引の接続、適格担保の論理木（AND/OR/NOT）・ヘアカット・集中限度・標準 IM スケジュール。</td>
+          </tr>
+          <tr>
+            <td><strong>Phase 6</strong><br />フロント実務・拡張境界</td>
+            <td>Lesson 0016〜0019</td>
+            <td><code>BusinessUnit</code> / <code>UnscheduledTransferEnum</code> / <code>ValuationInstruction</code> / <code>PortfolioState</code> / <code>TerminationProvision</code> / <code>nonStandardisedTerms</code></td>
+            <td>Book・Give-up 帰属、決済ネッティング、日次評価・圧縮の判定境界、組込終了・延長条項の行使、および非標準 FX 商品の拡張境界。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 6: Interactive Mapping Exercise -->
+    <section>
+      <h2>6. 実践演習①：実務データ &harr; CDM マッピング演習（5 問）</h2>
+      <p>
+        早期終了・解約・延長条項（組込条項）と FX 実務商品の拡張境界に関するケースについて、一次ソース制約と整合する設計を選択し、「検証」ボタンで確認してください。
+      </p>
+
+      <div class="mapping-exercise">
+        <!-- Mapping 1 -->
+        <div class="mapping-item"
+          data-answer="TerminationProvision -> earlyTerminationProvision の内側に optionalEarlyTermination（mutualEarlyTermination: true）と mandatoryEarlyTermination（mandatoryEarlyTerminationDate・calculationAgent・cashSettlement 必須）を併記し、ancillaryParty へ対応する 2 つの CalculationAgent ロールを登録する"
+          data-explanation="<code>TerminationProvision</code>（<code>product-template-type.rosetta:L655-L664</code>）の 5 カテゴリ間は <code>required choice</code> 排他ですが、<code>EarlyTerminationProvision</code>（<code>L519-L530</code>）の内側では <code>condition MandatoryEarlyTermination</code> により <code>optionalEarlyTermination</code> と <code>mandatoryEarlyTermination</code> の両方を同時設定できます。さらに <code>TradableProduct</code>（<code>L392-L402</code>）の制約により <code>CalculationAgentOptionalEarlyTermination</code> と <code>CalculationAgentMandatoryEarlyTermination</code> を <code>ancillaryParty</code> へ登録する必要があります。">
+          <div class="mapping-prompt">
+            演習 1：5 年物 USD/JPY FX Forward に「2 年時点の双方任意ブレイク条項（時価決済）」と「3 年時点の強制ブレイク条項（時価決済）」の両方を付帯させる場合の正規 CDM 構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="TerminationProvision に earlyTerminationProvision（強制用）と cancelableProvision（任意用）の 2 つを同時に格納して表現する">TerminationProvision に earlyTerminationProvision（強制用）と cancelableProvision（任意用）の 2 つを同時に格納して表現する</option>
+              <option value="TerminationProvision -> earlyTerminationProvision の内側に optionalEarlyTermination（mutualEarlyTermination: true）と mandatoryEarlyTermination（mandatoryEarlyTerminationDate・calculationAgent・cashSettlement 必須）を併記し、ancillaryParty へ対応する 2 つの CalculationAgent ロールを登録する">TerminationProvision -&gt; earlyTerminationProvision の内側に optionalEarlyTermination（mutualEarlyTermination: true）と mandatoryEarlyTermination（mandatoryEarlyTerminationDate・calculationAgent・cashSettlement 必須）を併記し、ancillaryParty へ対応する 2 つの CalculationAgent ロールを登録する</option>
+              <option value="時価決済型ブレイク条項は無償解約用の CancelableProvision のみを使い、mandatoryEarlyTermination は省略する">時価決済型ブレイク条項は無償解約用の CancelableProvision のみを使い、mandatoryEarlyTermination は省略する</option>
+              <option value="EarlyTerminationProvision 内では calculationAgentParty に銀行の LEI 文字列を直接記述し、TradableProduct -> ancillaryParty は空にする">EarlyTerminationProvision 内では calculationAgentParty に銀行の LEI 文字列を直接記述し、TradableProduct -&gt; ancillaryParty は空にする</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 2 -->
+        <div class="mapping-item"
+          data-answer="Create_Exercise は OptionPayout 必須制約があるため使用せず、QuantityChange（Replace -> 0.0 で ClosedStateEnum -> Terminated）と時価決済額の Transfer を組み合わせ、EventIntentEnum（EarlyTerminationProvision）と Qualify_Termination（intent is absent 要件）の整合方針を事前に決めて運用する"
+          data-explanation="<code>ExerciseInstruction -> condition IsOptionPayout</code>（<code>event-common-type.rosetta:L140-L144</code>）と <code>Create_Exercise -> condition OptionPayoutExists</code>（<code>event-common-func.rosetta:L541-L542</code>）により、<code>SettlementPayout</code> に付帯した <code>EarlyTerminationProvision</code> の行使には <code>Create_Exercise</code> を使えません。また <code>Qualify_Termination</code>（<code>event-qualification-func.rosetta:L842-L860</code>）は <code>intent is absent</code> を要求するため、<code>EventIntentEnum -> EarlyTerminationProvision</code> とのトレードオフを踏まえた設計が必要です。">
+          <div class="mapping-prompt">
+            演習 2：<code>SettlementPayout</code> の FX Forward に付帯した <code>OptionalEarlyTermination</code> が行使され、時価決済額を支払って取引を全額終了させる際のライフサイクル命令設計として適切なものは？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="ExerciseInstruction の exerciseOption に SettlementPayout を指定して Create_Exercise を呼び出せば、組込ブレイク条項が自動行使される">ExerciseInstruction の exerciseOption に SettlementPayout を指定して Create_Exercise を呼び出せば、組込ブレイク条項が自動行使される</option>
+              <option value="Create_Exercise は OptionPayout 必須制約があるため使用せず、QuantityChange（Replace -> 0.0 で ClosedStateEnum -> Terminated）と時価決済額の Transfer を組み合わせ、EventIntentEnum（EarlyTerminationProvision）と Qualify_Termination（intent is absent 要件）の整合方針を事前に決めて運用する">Create_Exercise は OptionPayout 必須制約があるため使用せず、QuantityChange（Replace -&gt; 0.0 で ClosedStateEnum -&gt; Terminated）と時価決済額の Transfer を組み合わせ、EventIntentEnum（EarlyTerminationProvision）と Qualify_Termination（intent is absent 要件）の整合方針を事前に決めて運用する</option>
+              <option value="intent に EarlyTerminationProvision を設定すれば、標準の Qualify_EarlyTerminationProvision 関数と Qualify_Termination 関数の両方が自動で True になる">intent に EarlyTerminationProvision を設定すれば、標準の Qualify_EarlyTerminationProvision 関数と Qualify_Termination 関数の両方が自動で True になる</option>
+              <option value="ValuationInstruction（replace: true）だけで時価を記録すれば、想定元本を 0 にせずとも取引は自動的に Terminated 状態へ遷移する">ValuationInstruction（replace: true）だけで時価を記録すれば、想定元本を 0 にせずとも取引は自動的に Terminated 状態へ遷移する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 3 -->
+        <div class="mapping-item"
+          data-answer="SettlementPayout の settlementTerms -> settlementDate -> businessDateRange にウィンドウ期間を設定した上で、最小引出額・通知時間帯・決済オフセットは SettlementPayout に属性がないため nonStandardisedTerms: true と拡張層で補完する"
+          data-explanation="<code>SettlementDate -> businessDateRange</code>（<code>product-common-settlement-type.rosetta:L255</code>・<code>base-datetime-type.rosetta:L92-L96</code>）で連続営業日レンジ自体は表現できますが、<code>minimumExecutionAmount</code> や通知時間・<code>settlementDateOffset</code> は <code>SettlementPayout</code> に存在せず、FpML 変換出力 <code>fx-ex27-flexible-term-forward.json</code> でも <code>product</code> / <code>tradeLot</code> が空です。そのため <code>nonStandardisedTerms: true</code> と拡張層による補完が必要です。">
+          <div class="mapping-prompt">
+            演習 3：Window Forward（2026-10-01〜10-31 引出可能、最小引出額 USD 500K、09:00〜15:00 通知、T+2 受渡）を CDM 基盤へマッピングする際の一次ソースに即した設計は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="SettlementPayout に定義されている multipleExercise と settlementDateOffset 属性へ最小引出額と T+2 オフセットを直接格納する">SettlementPayout に定義されている multipleExercise と settlementDateOffset 属性へ最小引出額と T+2 オフセットを直接格納する</option>
+              <option value="FpML の fxFlexibleForward をそのまま CDM 標準の Ingest 関数へ通せば、product・tradeLot・最小引出額まで漏れなく変換される">FpML の fxFlexibleForward をそのまま CDM 標準の Ingest 関数へ通せば、product・tradeLot・最小引出額まで漏れなく変換される</option>
+              <option value="SettlementPayout の settlementTerms -> settlementDate -> businessDateRange にウィンドウ期間を設定した上で、最小引出額・通知時間帯・決済オフセットは SettlementPayout に属性がないため nonStandardisedTerms: true と拡張層で補完する">SettlementPayout の settlementTerms -&gt; settlementDate -&gt; businessDateRange にウィンドウ期間を設定した上で、最小引出額・通知時間帯・決済オフセットは SettlementPayout に属性がないため nonStandardisedTerms: true と拡張層で補完する</option>
+              <option value="SettlementDate には単一の valueDate しか存在しないため、ウィンドウ期間内の全営業日分（22 本）の SettlementPayout を 1 取引へ並べる必要がある">SettlementDate には単一の valueDate しか存在しないため、ウィンドウ期間内の全営業日分（22 本）の SettlementPayout を 1 取引へ並べる必要がある</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 4 -->
+        <div class="mapping-item"
+          data-answer="Qualify_ForeignExchange_SimpleExotic_Digital（barrier あり・strike なし）は定義済みだが、OptionTypePresent 制約・FeaturePayment の PartyReferencePayerReceiver 不整合・Ingest での金額と trigger 欠落があるため、制約と未実装箇所を踏まえて拡張・補完設計を行う"
+          data-explanation="<code>Qualify_ForeignExchange_SimpleExotic_Digital</code>（<code>product-qualification-func.rosetta:L1794-L1808</code>）は定義済みですが、<code>OptionPayout -> condition OptionTypePresent</code>（<code>product-template-type.rosetta:L196-L198</code>）、<code>FeaturePayment -> payerReceiver: PartyReferencePayerReceiver</code>（<code>observable-event-type.rosetta:L86</code>）、および <code>ingest-fpml-confirmation-product-fxdigitaloption-func.rosetta</code>（<code>&lt;trigger&gt;</code> 無視・支払額未出力）に未解決ギャップが存在します。">
+          <div class="mapping-prompt">
+            演習 4：FX Digital Option（Euro Binary および One-Touch）の CDM マッピングをレビューする際、一次ソースの現状評価として正しいものは？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Qualify_ForeignExchange_SimpleExotic_Digital（barrier あり・strike なし）は定義済みだが、OptionTypePresent 制約・FeaturePayment の PartyReferencePayerReceiver 不整合・Ingest での金額と trigger 欠落があるため、制約と未実装箇所を踏まえて拡張・補完設計を行う">Qualify_ForeignExchange_SimpleExotic_Digital（barrier あり・strike なし）は定義済みだが、OptionTypePresent 制約・FeaturePayment の PartyReferencePayerReceiver 不整合・Ingest での金額と trigger 欠落があるため、制約と未実装箇所を踏まえて拡張・補完設計を行う</option>
+              <option value="fx-ex14（Euro Binary）と fx-ex16（One-Touch）の FpML Ingest 出力はいずれも固定ペイアウト額・optionType・支払タイミングまで欠落なく変換済みである">fx-ex14（Euro Binary）と fx-ex16（One-Touch）の FpML Ingest 出力はいずれも固定ペイアウト額・optionType・支払タイミングまで欠落なく変換済みである</option>
+              <option value="OptionPayout の strike にトリガー水準を入れれば Qualify_ForeignExchange_SimpleExotic_Digital が True になり、OptionTypePresent 制約も自動的に免除される">OptionPayout の strike にトリガー水準を入れれば Qualify_ForeignExchange_SimpleExotic_Digital が True になり、OptionTypePresent 制約も自動的に免除される</option>
+              <option value="FeaturePayment の payerReceiver は抽象ロール Party1 / Party2 を使う PayerReceiver 型のため、ノベーション時の参照整合性に問題は一切ない">FeaturePayment の payerReceiver は抽象ロール Party1 / Party2 を使う PayerReceiver 型のため、ノベーション時の参照整合性に問題は一切ない</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 5 -->
+        <div class="mapping-item"
+          data-answer="economicTerms -> nonStandardisedTerms: true を設定し、taxonomy 配列には primaryAssetClass: ForeignExchange のみの要素と source: Other（自社分類名）の要素を別々に配置した上で、TARF 固有の累積ターゲット・レバレッジ仕様は cdm.* を改変しない独立拡張層へ分離する"
+          data-explanation="<code>NonTransferableProduct -> condition PrimaryAssetClass</code>（<code>product-template-type.rosetta:L313-L315</code>）は <code>nonStandardisedTerms = True</code> 時に <code>taxonomy -> primaryAssetClass</code> を必須とし、<code>ProductTaxonomy -> condition TaxonomyType</code>（<code>base-staticdata-asset-common-type.rosetta:L95-L96</code>）は <code>source</code> と <code>primaryAssetClass</code> の <code>required choice</code> を強制するため、2 つの別要素へ分ける必要があります。また <code>cdm.*</code> を直接改変せず、外殻・履歴・担保を標準維持しつつ TARF 固有仕様を分離するのが堅実です。">
+          <div class="mapping-prompt">
+            演習 5：累積利益上限で残存期日が自動消滅する USD/JPY TARF を自社 CDM 基盤へ取り込む際、<code>nonStandardisedTerms</code>・<code>ProductTaxonomy</code>・拡張アーキテクチャの正規設計は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="単一の ProductTaxonomy 要素の中に primaryAssetClass: ForeignExchange と source: Other・value: FX_TARF をすべて同時格納し、cdm.product.template の OptionPayout を直接書き換えて targetCap 属性を追加する">単一の ProductTaxonomy 要素の中に primaryAssetClass: ForeignExchange と source: Other・value: FX_TARF をすべて同時格納し、cdm.product.template の OptionPayout を直接書き換えて targetCap 属性を追加する</option>
+              <option value="nonStandardisedTerms は false のままにして、Trigger -> level へターゲット上限の累積 pips を格納すれば標準の Qualify_ForeignExchange_TARF が自動判定する">nonStandardisedTerms は false のままにして、Trigger -&gt; level へターゲット上限の累積 pips を格納すれば標準の Qualify_ForeignExchange_TARF が自動判定する</option>
+              <option value="TARF は標準モデル外のため、TradeState の resetHistory・transferHistory・valuationHistory や LegalAgreement / Collateral もすべて CDM を使わず独自スキーマで再設計する">TARF は標準モデル外のため、TradeState の resetHistory・transferHistory・valuationHistory や LegalAgreement / Collateral もすべて CDM を使わず独自スキーマで再設計する</option>
+              <option value="economicTerms -> nonStandardisedTerms: true を設定し、taxonomy 配列には primaryAssetClass: ForeignExchange のみの要素と source: Other（自社分類名）の要素を別々に配置した上で、TARF 固有の累積ターゲット・レバレッジ仕様は cdm.* を改変しない独立拡張層へ分離する">economicTerms -&gt; nonStandardisedTerms: true を設定し、taxonomy 配列には primaryAssetClass: ForeignExchange のみの要素と source: Other（自社分類名）の要素を別々に配置した上で、TARF 固有の累積ターゲット・レバレッジ仕様は cdm.* を改変しない独立拡張層へ分離する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 7: Retrieval Practice Quiz -->
+    <section>
+      <h2>7. 実践演習②：記憶定着 4 択クイズ（Retrieval Practice）</h2>
+      <p>
+        本文を見ずに、<code>TerminationProvision</code>・組込条項のライフサイクル・Window Forward / FX Digital / TARF の境界・<code>nonStandardisedTerms</code> の一次ソース仕様を記憶から引き出して回答してください。
+      </p>
+
+      <div class="quiz-container">
+        <!-- Q1: Correct = index 1 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>TerminationProvision -> condition TerminationProvisionChoice</code>（<code>product-template-type.rosetta:L662-L663</code>）は 5 条項の <code>required choice</code> 排他ですが、<code>EarlyTerminationProvision -> condition MandatoryEarlyTermination</code>（<code>L527-L529</code>）は <code>mandatoryEarlyTermination</code> と <code>optionalEarlyTermination</code> の少なくとも一方（両方同時も可）を許容します。また <code>EarlyTerminationProvision</code> は時価決済、<code>CancelableProvision</code> は無償・固定フィー解約です。">
+          <div class="quiz-q-title">
+            Q1. <code>TerminationProvision</code> および <code>EarlyTerminationProvision</code> の一次ソース制約として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">終了条項型では取消条項と延長条項を同一契約へ同時に格納できる</button>
+            <button class="quiz-option-btn">五条項間は択一排他だが早期終了内は強制と任意の併記を許容する</button>
+            <button class="quiz-option-btn">早期終了条項は無償解約用であり取消条項は時価決済を強制する型</button>
+            <button class="quiz-option-btn">強制早期終了型では計算代理人と現金決済条件の両方を省略できる</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q2: Correct = index 3 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="<code>ExerciseInstruction -> condition IsOptionPayout</code>（<code>event-common-type.rosetta:L140-L144</code>）と <code>Create_Exercise -> condition OptionPayoutExists</code>（<code>event-common-func.rosetta:L541-L542</code>）により、<code>Create_Exercise</code> は <code>OptionPayout</code> 専用です。また <code>Qualify_Termination</code>（<code>event-qualification-func.rosetta:L854</code>）は <code>intent is absent</code> を要求するため、<code>EarlyTerminationProvision</code> 意図を付けると <code>False</code> になります。">
+          <div class="quiz-q-title">
+            Q2. <code>SettlementPayout</code> に付帯した早期終了・解約・延長条項（組込条項）の行使イベントに関する記述として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">権利行使命令関数は決済ペイアウトの取消条項も直接実行できる</button>
+            <button class="quiz-option-btn">早期終了意図を付与すれば終了判定関数と専用判定の両方が通る</button>
+            <button class="quiz-option-btn">ロール判定関数は担保不要で為替フォワード延長へそのまま適用</button>
+            <button class="quiz-option-btn">行使関数はオプション専用で終了判定は意図属性が空を要求する</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q3: Correct = index 0 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>SettlementDate -> businessDateRange</code>（<code>product-common-settlement-type.rosetta:L255</code>）で連続営業日幅を表現でき、<code>Qualify_ForeignExchange_Spot_Forward</code> も通過しますが、最小引出額・通知時間帯・決済オフセットは <code>SettlementPayout</code> に存在せず、<code>fx-ex27-flexible-term-forward.json</code> の出力では <code>product</code> と <code>tradeLot</code> が空です。">
+          <div class="quiz-q-title">
+            Q3. Window Forward（期間指定先渡 / <code>fxFlexibleForward</code>）の現行 CDM 一次ソースでの扱いとして正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">営業日幅は決済日付型で書けるが最小引出額や変換関数が未実装だ</button>
+            <button class="quiz-option-btn">決済ペイアウトに複数行使型があり最小引出額と通知時刻まで完備</button>
+            <button class="quiz-option-btn">標準の変換関数へ通せば商品条件とロットの全項目がそのまま出力</button>
+            <button class="quiz-option-btn">決済日付型は単一日付限定で連続営業日幅を格納できる属性がない</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q4: Correct = index 2 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>Qualify_ForeignExchange_SimpleExotic_Digital</code>（<code>product-qualification-func.rosetta:L1794-L1808</code>）は <code>barrier exists</code> かつ <code>strike is absent</code> で判定しますが、<code>OptionPayout -> condition OptionTypePresent</code>（<code>product-template-type.rosetta:L196-L198</code>）が <code>underlier: Cash</code> 時に <code>optionType</code> を必須とし、<code>FeaturePayment -> payerReceiver</code>（<code>observable-event-type.rosetta:L86</code>）が <code>PartyReferencePayerReceiver</code> を使うなど未解決ギャップがあります。">
+          <div class="quiz-q-title">
+            Q4. FX Digital Option（バイナリー／タッチ）における現行 <code>rosetta-source</code> の仕様とギャップとして正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">デジタル判定関数はバリアとストライクの両方が必須な設計である</button>
+            <button class="quiz-option-btn">現行の変換関数は欧州型トリガーと固定支払額もすべて変換済みだ</button>
+            <button class="quiz-option-btn">判定関数はあるが種別必須制約や当事者参照不整合等の課題が残る</button>
+            <button class="quiz-option-btn">特徴支払型の支払受取属性は抽象ロール型のみで当事者を分離済み</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q5: Correct = index 1 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>NonTransferableProduct -> condition PrimaryAssetClass</code>（<code>product-template-type.rosetta:L313-L315</code>）は <code>nonStandardisedTerms = True</code> 時に <code>taxonomy -> primaryAssetClass</code> を要求し、<code>ProductTaxonomy -> condition TaxonomyType</code>（<code>base-staticdata-asset-common-type.rosetta:L95-L96</code>）は <code>source</code>・<code>primaryAssetClass</code>・<code>secondaryAssetClass</code> の <code>required choice</code> を強制するため、別要素へ分離する必要があります。また FX 向けの <code>Qualify_ForeignExchange_*_NonStandard</code> は未定義です。">
+          <div class="quiz-q-title">
+            Q5. <code>economicTerms -&gt; nonStandardisedTerms = True</code> を設定する際の一次ソース制約として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">単一の分類要素に主要資産クラスと独自ソースを同時記入する規則</button>
+            <button class="quiz-option-btn">主要資産クラスが必須で独自ソースとは別要素へ分けて格納する型</button>
+            <button class="quiz-option-btn">非標準為替判定関数が自動発火し標準フォワード判定を無効化する</button>
+            <button class="quiz-option-btn">非標準真の取引は時価評価履歴や担保契約を標準構造で保持できぬ</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer: Primary Source Recommendation & Agent Reminder -->
+    <footer class="lesson-footer">
+      <div class="callout">
+        <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>早期終了・解約・延長条項（組込条項） &amp; <code>nonStandardisedTerms</code></strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/product-template-type.rosetta</code>（<code>EconomicTerms</code> L30-L50、<code>NonTransferableProduct</code> / <code>condition PrimaryAssetClass</code> L307-L315、<code>TradableProduct</code> の <code>AncillaryRoleEnum</code> 連動制約 L368-L402、<code>CancelableProvision</code> L475-L505、<code>EarlyTerminationEvent</code> / <code>EarlyTerminationProvision</code> L506-L530、<code>ExtendibleProvision</code> / <code>ExtensionEvent</code> L539-L563、<code>MandatoryEarlyTermination</code> L564-L582、<code>OptionalEarlyTermination</code> L584-L607、<code>TerminationProvision</code> / <code>condition TerminationProvisionChoice</code> L655-L664、<code>RecallProvision</code> L666-L670、<code>EvergreenProvision</code> L892-L899）、<code>base-staticdata-party-enum.rosetta</code>（<code>AncillaryRoleEnum</code> L138-L147）
+          </li>
+          <li>
+            <strong>組込条項の行使イベント &amp; Qualification</strong>：<code>event-common-enum.rosetta</code>（<code>EventIntentEnum</code>：<code>EarlyTerminationProvision</code> L37・<code>OptionExercise</code> L44・<code>OptionalExtension</code> L45・<code>OptionalCancellation</code> L46）、<code>event-common-type.rosetta</code>（<code>ExerciseInstruction</code> / <code>condition IsOptionPayout</code> L133-L144）、<code>event-common-func.rosetta</code>（<code>Create_Exercise</code> / <code>condition OptionPayoutExists</code> L502-L545、<code>Create_RollPrimitiveInstruction</code> L1441-L1468、<code>Create_CancellationPrimitiveInstruction</code> L1553-L1579）、<code>event-qualification-func.rosetta</code>（<code>Qualify_Cancellation</code> L77-L95、<code>Qualify_Exercise</code> L204-L220、<code>Qualify_Renegotiation</code> L571-L586、<code>Qualify_Roll</code> L652-L672、<code>Qualify_Termination</code> L842-L860）、検証済みサンプル <code>src/main/resources/functions/business-event/exercise/exercise-cancellable-option-func-input.json</code>・<code>output.json</code>
+          </li>
+          <li>
+            <strong>FX 実務商品（Window Forward / FX Digital / TARF）と拡張境界</strong>：<code>product-common-settlement-type.rosetta</code>（<code>SettlementDate</code> / <code>businessDateRange</code> L249-L267）、<code>base-datetime-type.rosetta</code>（<code>BusinessDateRange</code> / <code>DateRange</code> L92-L109）、<code>observable-event-type.rosetta</code>（<code>Trigger</code> / <code>TriggerEvent</code> L11-L28、<code>FeaturePayment</code> L83-L97）、<code>product-template-type.rosetta</code>（<code>OptionPayout -&gt; condition OptionTypePresent</code> L196-L198）、<code>product-qualification-func.rosetta</code>（<code>Qualify_AssetClass_ForeignExchange</code> L150-L180、<code>Qualify_ForeignExchange_Spot_Forward</code> L1639-L1651、<code>Qualify_ForeignExchange_SimpleExotic_Digital</code> L1794-L1808、<code>Qualify_*_NonStandard</code> L1919-L1959）、<code>base-staticdata-asset-common-type.rosetta</code>（<code>ProductTaxonomy</code> / <code>condition TaxonomyType</code> L89-L99）、<code>ingest-fpml-confirmation-product-fxdigitaloption-func.rosetta</code>（L1-L188）、<code>ingest-fpml-confirmation-product-genericproduct-func.rosetta</code>（<code>nonStandardisedTerms</code> L73-L76）、および検証出力 <code>src/main/resources/ingest/output/fpml-confirmation-to-trade-state/fpml-5-13-incomplete-products-fx-derivatives/</code>（<code>fx-ex14-euro-digital-option.json</code>・<code>fx-ex16-one-touch-option.json</code>・<code>fx-ex27-flexible-term-forward.json</code>）
+          </li>
+          <li>
+            <strong>設計原則（二次資料：一次ソースとの突合前提）</strong>：<code>common-domain-model/docs/design-principles.md</code>・<code>common-domain-model/docs/namespace.md</code>
+          </li>
+        </ul>
+      </div>
+
+      <div class="callout callout-mission">
+        <div class="callout-title">💬 全 19 レッスン修了・講師（エージェント）への次の相談</div>
+        <p style="margin-bottom: 0;">
+          これにて Phase 1〜Phase 6 の全 19 レッスンが揃いました。お疲れさまでした。今回の内容（組込終了・延長条項の <code>EventIntentEnum</code> 設計、Window Forward / FX Digital / TARF の自社拡張スキーマ案、あるいは実際の自社 Booking データの CDM マッピング・レビューなど）について疑問点や深掘りしたいテーマがあれば、いつでもチャットで質問してください。実案件の設計レビューや模擬ケース演習（<code>/grill-me</code> 等）もいつでも実施できます。
+        </p>
+      </div>
+
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>

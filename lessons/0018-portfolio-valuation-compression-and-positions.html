@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lesson 0018: ポートフォリオ・ポジション集約・日次時価評価・コンプレッション</title>
+  <link rel="stylesheet" href="../assets/style.css" />
+</head>
+
+<body>
+  <div class="page-wrapper">
+    <nav class="workspace-nav">
+      <a class="brand" href="./index.html">FINOS CDM FX Training</a>
+      <div class="nav-links">
+        <a href="./index.html">カリキュラム一覧</a>
+        <a href="./0017-fees-settlement-netting-and-pretrade-workflow.html">&larr; 前のレッスン (Lesson 0017)</a>
+        <a href="./0019-termination-provisions-and-fx-extension-boundaries.html">次のレッスン (Lesson 0019) &rarr;</a>
+        <a href="../reference/rosetta-reading-guide.html">Reference: .rosetta 読解ガイド</a>
+        <a href="../reference/glossary.html">Reference: 用語集 (Glossary)</a>
+      </div>
+    </nav>
+
+    <header class="lesson-header">
+      <div class="lesson-meta">Phase 6 &middot; Lesson 0018 &middot; Portfolio Aggregation, Daily Valuation &amp; Compression</div>
+      <h1>ポートフォリオ・ポジション集約・日次時価評価・コンプレッション（<code>ValuationInstruction</code> / <code>FxMarkToMarket</code> / <code>Qualify_Compression</code> / <code>PortfolioState</code> / <code>CounterpartyPosition</code>）</h1>
+      <p class="lesson-subtitle">
+        個別取引の Booking・決済・ワークフロー（Lesson 0016〜0017）を踏まえ、Lesson 0018 では複数の FX 取引を束ねたポートフォリオ運用と評価・圧縮の実務を一次ソースから整理します。具体的には、<strong>① 日次時価評価とオプション Delta 更新</strong>（<code>Valuation</code>・<code>ValuationInstruction</code>・<code>Create_Valuation</code>・<code>Qualify_ValuationUpdate</code>）、<strong>② FX 時価計算関数</strong>（<code>FxMarkToMarket</code>・<code>InterpolateForwardRate</code>）の構造と適用境界、<strong>③ 多対一・多対多のポートフォリオイベント</strong>（<code>Qualify_Compression</code>・<code>Qualify_PortfolioRebalancing</code>）、および <strong>④ ポートフォリオ集約と合算ポジションの 2 系統</strong>（<code>Portfolio</code> / <code>PortfolioState</code> / <code>AggregationParameters</code> vs <code>CounterpartyPosition</code> / <code>CounterpartyPositionState</code>）を扱います。
+      </p>
+    </header>
+
+    <div class="callout callout-mission">
+      <div class="callout-title">🎯 このレッスンの到達ゴール（Missionへの接続）</div>
+      <p style="margin-bottom: 0;">
+        ① <code>ValuationInstruction</code>（<code>replace: True / False</code>）と <code>Valuation</code>（<code>method</code> / <code>source</code> の <code>required choice</code> 制約・<code>delta</code>・<code>scope</code>）を用いて日次 MtM・担保評価・オプション Delta 更新を設計し、<code>Qualify_ValuationUpdate</code> の単一取引前提を見抜けるようになり、② <code>FxMarkToMarket</code> の計算式と <code>derivedQuantity</code> 構造との差分を説明でき、③ コンプレッション（多対一圧縮）とポートフォリオ・リバランシングの <code>BusinessEvent</code> 構造と <code>Qualify_*</code> のエッジケースを検証でき、④ <code>PortfolioState</code>（イベント集約ビュー・<code>Exposure</code> 接続）と <code>CounterpartyPositionState</code>（清算・合算ポジション主体）の責務境界を一次ソースに基づいてレビューできるようになります。
+      </p>
+    </div>
+
+    <!-- Section 1: Overview & Interactive Explorer -->
+    <section>
+      <h2>1. ポートフォリオ運用・日次時価評価・コンプレッションの全体像</h2>
+      <p>
+        フロント〜ミドルオフィスの FX 業務では、1 件ごとの約定・決済を管理するだけでなく、日次の時価評価（Mark-to-Market / Mark-to-Model）、取引本数・想定元本を圧縮するコンプレッション、リスクを再均衡化するリバランシング、そしてカウンターパーティ単位・ブック単位のポジション集約と CSA 担保エクスポージャー算出を継続的に実行します。CDM はこれらを次の 4 つの構成要素でモデル化しています。
+      </p>
+      <ul>
+        <li><strong>① 取引・ポジション単位の時価評価更新（Daily Valuation &amp; Delta Update）</strong>：<code>TradeState -&gt; valuationHistory</code>（または <code>CounterpartyPositionState -&gt; valuationHistory</code>）へ <code>Valuation</code>（時価 <code>amount: Money</code>、評価日時 <code>timestamp</code>、<code>method</code> / <code>source</code>、<code>scope</code>、オプションの <code>delta</code>）を記録します。取引側では <code>ValuationInstruction</code>（<code>replace</code> フラグ付き）を <code>Create_Valuation</code> で適用します。</li>
+        <li><strong>② FX 時価計算の参照関数（<code>FxMarkToMarket</code>）</strong>：<code>event-position-func.rosetta</code> に定義された FX Forward 向けサンプル時価評価関数と、外部実装フック <code>InterpolateForwardRate</code>（<code>[codeImplementation]</code>）。実務導入時には単一ロット・2 要素 <code>PriceQuantity</code> 前提や未割引などの適用境界を把握する必要があります。</li>
+        <li><strong>③ 多対一・多対多のポートフォリオイベント（Compression &amp; Portfolio Rebalancing）</strong>：1 つの <code>BusinessEvent</code> 内に複数取引向けの <code>Instruction</code> を並列配置し、複数既存取引の解約・減額（<code>quantityChange</code>）と新規統合取引（<code>execution</code>）を原子的に処理するコンプレッション（<code>Qualify_Compression</code>）、およびリスク相殺用の新規取引を追加するリバランシング（<code>Qualify_PortfolioRebalancing</code>）を扱います。</li>
+        <li><strong>④ ポートフォリオ集約と合算ポジションの 2 系統（<code>PortfolioState</code> vs <code>CounterpartyPosition</code>）</strong>：既存取引・イベント群を条件（<code>AggregationParameters</code>）で集計して系譜管理する <strong><code>Portfolio</code> / <code>PortfolioState</code></strong>（<code>Exposure</code> を介して Lesson 0015 のマージンコールに接続）と、清算機関（CCP）や上場系のように複数取引を合算したポジション自体を 1 つのライフサイクル主体とする <strong><code>CounterpartyPosition</code> / <code>CounterpartyPositionState</code> / <code>CounterpartyPositionBusinessEvent</code></strong> の 2 系統が並存しています。</li>
+      </ul>
+
+      <div class="callout">
+        <div class="callout-title">共通ケース：Bank A &harr; Bank B の USD/JPY ポートフォリオ（日次時価評価・圧縮・リバランシング・集約）</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>対象ポートフォリオ</strong>：Bank A と Bank B の間に、同一バリュー日 <code>2026-09-30</code> の USD/JPY FX Forward 3 本（Trade #1：USD 10M 買 / @150.00、Trade #2：USD 6M 売 / @151.00、Trade #3：USD 2M 買 / @149.50）と、USD/JPY FX Vanilla Call Option 1 本（Trade #4：USD 5M、Strike 152.00）が存在する。</li>
+          <li><strong>日次時価評価（EOD）</strong>：2026-06-30 の NY Close 時点で、Trade #1 に <code>MarkToMarket</code> 時価（<code>USD +124,500</code>）、Trade #4（オプション）に <code>MarkToModel</code> 時価（<code>USD +82,000</code>）と <code>delta = 0.42</code> を <code>ValuationInstruction</code> で更新する。</li>
+          <li><strong>コンプレッション</strong>：TriOptima 等の圧縮サイクルで Trade #1〜#3 の 3 本を全解約（<code>quantityChange: Replace -&gt; 0</code>）し、純リスク相当の USD 6M 買 FX Forward 1 本（Trade #5）を新規約定（<code>execution</code>）して 1 つの <code>BusinessEvent</code> で圧縮する。</li>
+          <li><strong>リバランシング &amp; 集約</strong>：リスク調整用のオフセット取引を追加する <code>PortfolioRebalancing</code>、さらに CSA 変動証拠金計算向けに <code>PortfolioState</code> と <code>Exposure</code> を生成する流れ、および清算ポジション管理（<code>CounterpartyPosition</code>）との違いを対比する。</li>
+        </ul>
+      </div>
+
+      <h3>1-1. トップダウン型階層＆一次ソース対比ビューア（インタラクティブ）</h3>
+      <p>
+        左側の 5 つの階層をクリックし、右側のタブで <code>.rosetta</code> 一次ソース定義と実務設計の要点を確認してください。
+      </p>
+
+      <div class="hierarchy-explorer" data-component="hierarchy-explorer">
+        <div class="hierarchy-tree">
+          <button class="tree-node-btn active" data-node="l1-wf-branch">
+            <span class="node-level">Layer 1 &middot; Workflow Branch</span>
+            <span class="node-name">WorkflowStep (BusinessEvent vs CounterpartyPositionBusinessEvent)</span>
+            <span class="node-ja">取引イベントとポジションイベントの分岐</span>
+          </button>
+          <div class="tree-arrow">&darr; businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; valuation</div>
+
+          <button class="tree-node-btn" data-node="l2-valuation">
+            <span class="node-level">Layer 2 &middot; Daily Valuation</span>
+            <span class="node-name">ValuationInstruction / Valuation / Create_Valuation</span>
+            <span class="node-ja">日次時価評価・Delta 更新・履歴上書き/追記</span>
+          </button>
+          <div class="tree-arrow">&darr; trade -&gt; FxMarkToMarket(trade)</div>
+
+          <button class="tree-node-btn" data-node="l3-fx-mtm">
+            <span class="node-level">Layer 3 &middot; FX MtM Function</span>
+            <span class="node-name">FxMarkToMarket / InterpolateForwardRate</span>
+            <span class="node-ja">FX フォワード時価算出と外部カーブ補間フック</span>
+          </button>
+          <div class="tree-arrow">&darr; Multi-Instruction BusinessEvent</div>
+
+          <button class="tree-node-btn" data-node="l4-compression">
+            <span class="node-level">Layer 4 &middot; Portfolio Events</span>
+            <span class="node-name">Qualify_Compression / Qualify_PortfolioRebalancing</span>
+            <span class="node-ja">多対一圧縮とリスク再均衡化イベントの判定</span>
+          </button>
+          <div class="tree-arrow">&darr; Aggregation View vs Position Entity</div>
+
+          <button class="tree-node-btn" data-node="l5-portfolio-pos">
+            <span class="node-level">Layer 5 &middot; Aggregation &amp; Position</span>
+            <span class="node-name">PortfolioState / AggregationParameters / CounterpartyPosition</span>
+            <span class="node-ja">集約ポートフォリオと合算ポジションの 2 系統</span>
+          </button>
+        </div>
+
+        <div class="hierarchy-detail">
+          <div class="detail-tabs">
+            <button class="detail-tab-btn active" data-tab="rosetta">.rosetta 一次ソース</button>
+            <button class="detail-tab-btn" data-tab="fx-json">実務マッピングの要点</button>
+          </div>
+
+          <!-- Node 1 -->
+          <div class="node-detail-card" data-node-content="l1-wf-branch" style="display: block;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-workflow-type.rosetta (L38-L65), event-common-type.rosetta (L97-L104)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">WorkflowStep</span>:
+    <span class="mt">[metadata key]</span>
+    <span class="mt">[rootType]</span>
+    businessEvent <span class="ty">BusinessEvent</span> (0..1)
+    counterpartyPositionBusinessEvent <span class="ty">CounterpartyPositionBusinessEvent</span> (0..1)
+    proposedEvent <span class="ty">EventInstruction</span> (0..1)
+    ...
+    <span class="kw">condition</span> CounterpartyPositionBusinessEventOrBusinessEventOrProposedEventChoice:
+        <span class="kw">required choice</span> counterpartyPositionBusinessEvent, businessEvent, proposedEvent
+
+<span class="kw">type</span> <span class="ty">CounterpartyPositionBusinessEvent</span>:
+    intent <span class="ty">PositionEventIntentEnum</span> (1..1)
+    corporateActionIntent <span class="ty">CorporateActionTypeEnum</span> (0..1)
+    eventDate <span class="ty">date</span> (0..1)
+    effectiveDate <span class="ty">date</span> (0..1)
+    packageInformation <span class="ty">IdentifiedList</span> (0..1)
+    after <span class="ty">CounterpartyPositionState</span> (0..*)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                最上位の <code>WorkflowStep</code> は、通常の取引ライフサイクル（<code>businessEvent</code>）と合算ポジションのライフサイクル（<code>counterpartyPositionBusinessEvent</code>）、および提案段階（<code>proposedEvent</code>）を <code>required choice</code> で 3 者択一に分離しています。
+              </p>
+              <ul>
+                <li><strong>相対 OTC FX の時価評価・圧縮・リバランシング</strong>：すべて <code>WorkflowStep -&gt; businessEvent</code>（<code>BusinessEvent</code>）側で処理します。</li>
+                <li><strong>清算ポジション等の合算主体イベント</strong>：<code>WorkflowStep -&gt; counterpartyPositionBusinessEvent</code> 側を使い、必須の <code>intent</code>（<code>PositionEventIntentEnum</code>：<code>Valuation</code> 等を含む 7 値）で種別を明示します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 2 -->
+          <div class="node-detail-card" data-node-content="l2-valuation" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-common-type.rosetta (L109-L111, L282-L293), event-common-func.rosetta (L1154-L1170)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">ValuationInstruction</span>:
+    valuation <span class="ty">Valuation</span> (1..*)
+    replace <span class="ty">boolean</span> (1..1) <span class="cm">// True: 履歴置換 / False: 履歴追記</span>
+
+<span class="kw">type</span> <span class="ty">Valuation</span>:
+    amount <span class="ty">Money</span> (1..1) <span class="cm">// Quantity 継承のため負値許容</span>
+    timestamp <span class="ty">zonedDateTime</span> (1..1)
+    method <span class="ty">ValuationTypeEnum</span> (0..1) <span class="cm">// MarkToMarket | MarkToModel</span>
+    source <span class="ty">ValuationSourceEnum</span> (0..1) <span class="cm">// CentralCounterparty</span>
+    scope <span class="ty">ValuationScopeEnum</span> (1..1) <span class="cm">// Collateral | Trade</span>
+    delta <span class="ty">number</span> (0..1) <span class="cm">// オプション・スワプション向けデルタ</span>
+    valuationTiming <span class="ty">PriceTimingEnum</span> (0..1) <span class="cm">// ClosingPrice | OpeningPrice</span>
+    priceComponent <span class="ty">Price</span> (0..1)
+    <span class="kw">condition</span> ValuationType:
+        <span class="kw">required choice</span> method, source
+
+<span class="kw">func</span> <span class="fn">Create_Valuation</span>:
+    <span class="kw">alias</span> beforeValuationHistory:
+        <span class="kw">if</span> instruction -&gt; replace = True <span class="kw">then</span> [] <span class="kw">else</span> before -&gt; valuationHistory
+    <span class="kw">set</span> after: before
+    <span class="kw">set</span> after -&gt; valuationHistory: beforeValuationHistory
+    <span class="kw">add</span> after -&gt; valuationHistory: instruction -&gt; valuation</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                取引の日次時価評価は <code>PrimitiveInstruction -&gt; valuation</code>（<code>ValuationInstruction</code>）を通じて <code>TradeState -&gt; valuationHistory</code> を更新します。
+              </p>
+              <ul>
+                <li><strong><code>method</code> と <code>source</code> の排他</strong>：自社計算（<code>MarkToMarket</code> / <code>MarkToModel</code>）か外部提供（<code>CentralCounterparty</code>）のどちらか一方だけを必須指定します。</li>
+                <li><strong><code>replace</code> フラグの設計判断</strong>：<code>replace = True</code> は最新評価のみ保持してメッセージ肥大化を防ぎ、<code>replace = False</code> は日次評価の時系列履歴を <code>TradeState</code> 内に蓄積します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 3 -->
+          <div class="node-detail-card" data-node-content="l3-fx-mtm" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-position-func.rosetta (L9-L48)</span>
+              </div>
+              <pre><code><span class="kw">func</span> <span class="fn">FxMarkToMarket</span>:
+    <span class="kw">inputs</span>: trade <span class="ty">Trade</span> (1..1)
+    <span class="kw">output</span>: value <span class="ty">number</span> (1..1)
+    <span class="kw">alias</span> settlementPayout:
+        trade -&gt; product -&gt; economicTerms -&gt; payout <span class="kw">as</span> <span class="ty">SettlementPayout</span> <span class="kw">only-element</span>
+    <span class="kw">alias</span> quotedCurrency:
+        trade -&gt; tradeLot -&gt; priceQuantity -&gt; price -&gt; unit -&gt; currency <span class="kw">distinct only-element</span>
+    <span class="kw">alias</span> baseCurrency:
+        trade -&gt; tradeLot -&gt; priceQuantity -&gt; price -&gt; perUnitOf -&gt; currency <span class="kw">distinct only-element</span>
+    <span class="kw">alias</span> quantities: trade -&gt; tradeLot <span class="kw">only-element</span> -&gt; priceQuantity -&gt; quantity
+    <span class="kw">alias</span> quotedQuantity: FilterQuantityByCurrency(quantities, quotedCurrency) <span class="kw">only-element</span> -&gt; value
+    <span class="kw">alias</span> baseQuantity: FilterQuantityByCurrency(quantities, baseCurrency) <span class="kw">only-element</span> -&gt; value
+    <span class="kw">alias</span> interpolatedRate: InterpolateForwardRate(settlementPayout)
+    <span class="kw">condition</span> SettlementPayoutExists:
+        trade -&gt; product -&gt; economicTerms -&gt; payout <span class="kw">as</span> <span class="ty">SettlementPayout</span> <span class="kw">exists</span>
+    <span class="kw">set</span> value: (quotedQuantity / interpolatedRate - baseQuantity) * interpolatedRate
+
+<span class="kw">func</span> <span class="fn">InterpolateForwardRate</span>:
+    <span class="mt">[codeImplementation]</span>
+    <span class="kw">inputs</span>: settlementPayout <span class="ty">SettlementPayout</span> (1..1)
+    <span class="kw">output</span>: result <span class="ty">number</span> (1..1)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                <code>FxMarkToMarket</code> はメンバー機関が提供したサンプル FX フォワード時価算出関数で、市場フォワードレートの補間は <code>[codeImplementation]</code> の <code>InterpolateForwardRate</code> に委譲します。
+              </p>
+              <ul>
+                <li><strong>2 要素 <code>PriceQuantity</code> 前提に注意</strong>：<code>quantities</code> が <code>priceQuantity -&gt; quantity</code> から 2 通貨とも取得する構造のため、単一 <code>PriceQuantity</code> ＋ <code>derivedQuantity</code> 形式の取引では <code>quotedQuantity</code> が取得できません。</li>
+                <li><strong>実務適用時の補完</strong>：現在価値への割引（OIS ディスカウント）、売買方向（<code>payerReceiver</code>）の符号調整、FX Swap（2 レッグ）や FX Option 評価は外部プライシングエンジンで行い、結果を <code>ValuationInstruction</code> で投入します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 4 -->
+          <div class="node-detail-card" data-node-content="l4-compression" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-qualification-func.rosetta (L139-L146, L536-L544)</span>
+              </div>
+              <pre><code><span class="kw">func</span> <span class="fn">Qualify_Compression</span>:
+    <span class="mt">[qualification BusinessEvent]</span>
+    <span class="kw">inputs</span>: businessEvent <span class="ty">BusinessEvent</span> (1..1)
+    <span class="kw">output</span>: is_event <span class="ty">boolean</span> (1..1)
+    <span class="kw">set</span> is_event:
+        businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; execution <span class="kw">count</span> = 1
+            <span class="kw">and</span> businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; quantityChange <span class="kw">count</span> &gt; 1
+
+<span class="kw">func</span> <span class="fn">Qualify_PortfolioRebalancing</span>:
+    <span class="cm">// Pending to enhance the logic once portfolios are supported in the model</span>
+    <span class="mt">[qualification BusinessEvent]</span>
+    <span class="kw">inputs</span>: businessEvent <span class="ty">BusinessEvent</span> (1..1)
+    <span class="kw">output</span>: is_event <span class="ty">boolean</span> (1..1)
+    <span class="kw">set</span> is_event:
+        businessEvent -&gt; intent = EventIntentEnum -&gt; PortfolioRebalancing
+            <span class="kw">and</span> businessEvent -&gt; instruction -&gt; primitiveInstruction -&gt; execution <span class="kw">exists</span></code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                コンプレッションとポートフォリオ・リバランシングはいずれも複数取引に跨る <code>BusinessEvent</code>（<code>instruction (0..*)</code>）で構成します。
+              </p>
+              <ul>
+                <li><strong>コンプレッション</strong>：複数既存取引への <code>quantityChange</code>（全解約 <code>Replace -&gt; 0</code> または一部減額）と、圧縮後の新規取引 1 本の <code>execution</code> を同一 <code>BusinessEvent</code> へ束ねます（<code>intent: Compression</code> を推奨）。</li>
+                <li><strong>リバランシング</strong>：既存取引を解約せず、リスク相殺用の新規取引（<code>execution</code>）を <code>intent: PortfolioRebalancing</code> 付きで投入します。</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Node 5 -->
+          <div class="node-detail-card" data-node-content="l5-portfolio-pos" style="display: none;">
+            <div class="detail-pane active" data-pane="rosetta">
+              <div class="code-header">
+                <span>event-position-type.rosetta (L22-L72), event-common-type.rosetta (L208-L214, L509-L515)</span>
+              </div>
+              <pre><code><span class="kw">type</span> <span class="ty">Portfolio</span>:
+    aggregationParameters <span class="ty">AggregationParameters</span> (1..1)
+    portfolioState <span class="ty">PortfolioState</span> (1..1)
+
+<span class="kw">type</span> <span class="ty">PortfolioState</span>:
+    <span class="mt">[metadata key]</span>
+    positions <span class="ty">Position</span> (0..*)
+    lineage <span class="ty">Lineage</span> (1..1) <span class="cm">// tradeReference / eventReference / portfolioStateReference</span>
+    <span class="kw">condition</span> Initialisation:
+        <span class="kw">if</span> lineage -&gt; portfolioStateReference <span class="kw">is absent</span>
+        <span class="kw">then</span> positions <span class="kw">is absent</span> <span class="kw">and</span> lineage -&gt; eventReference <span class="kw">is absent</span>
+    <span class="kw">condition</span> NonTransferable:
+        positions -&gt; product <span class="kw">as</span> <span class="ty">NonTransferableProduct</span> <span class="kw">exists</span>
+
+<span class="kw">type</span> <span class="ty">CounterpartyPosition</span> <span class="kw">extends</span> <span class="ty">ContractBase</span>:
+    positionIdentifier <span class="ty">PositionIdentifier</span> (0..*)
+    openDateTime <span class="ty">dateTime</span> (0..1)
+    tradeReference <span class="ty">TradeState</span> (0..*) <span class="mt">[metadata reference]</span>
+    party <span class="ty">Party</span> (0..*)
+    partyRole <span class="ty">PartyRole</span> (0..*)
+    positionBase <span class="ty">TradableProduct</span> (1..1)
+
+<span class="kw">type</span> <span class="ty">CounterpartyPositionState</span>:
+    <span class="mt">[metadata key]</span> <span class="mt">[rootType]</span>
+    counterpartyPosition <span class="ty">CounterpartyPosition</span> (1..1)
+    state <span class="ty">State</span> (0..1)
+    observationHistory <span class="ty">ObservationEvent</span> (0..*)
+    valuationHistory <span class="ty">Valuation</span> (0..*)</code></pre>
+            </div>
+            <div class="detail-pane" data-pane="fx-json">
+              <p>
+                CDM には用途の異なる 2 つの集約・ポジションモデルが用意されています。
+              </p>
+              <ul>
+                <li><strong><code>Portfolio</code> / <code>PortfolioState</code></strong>：<code>AggregationParameters</code> の基準日時・当事者・商品フィルタに基づき、既存取引群を集計した読み取り・評価スナップショット。<code>Exposure -&gt; tradePortfolio</code> 経由で担保マージンコールに直結します。</li>
+                <li><strong><code>CounterpartyPosition</code> / <code>CounterpartyPositionState</code></strong>：CCP 清算や上場先物・オプション等で複数取引を合算したポジションを取引とは別個のライフサイクル単位として管理する型。<code>resetHistory</code> や <code>transferHistory</code> を持たない点に注意が必要です。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Daily Valuation & valuationHistory -->
+    <section>
+      <h2>2. 日次時価評価・オプション Delta 更新と <code>valuationHistory</code> 設計</h2>
+      <p>
+        デリバティブ実務では、日々の損益（PnL）管理、CSA 変動証拠金（VM）の算定、および EMIR・CFTC・JFSA 等の取引報告（Trade Reporting）のために、契約の現在時価（Mark-to-Market / Mark-to-Model）とオプションのデルタ（Delta）を定期的に更新・連携します。CDM ではこれらを <strong><code>Valuation</code></strong> と <strong><code>ValuationInstruction</code></strong>、および状態遷移関数 <strong><code>Create_Valuation</code></strong> によって構造化しています。
+      </p>
+
+      <h3>2-1. <code>Valuation</code> 型の属性と必須制約</h3>
+      <p>
+        <code>Valuation</code>（<span class="cite-badge">event-common-type.rosetta:L282-L293</span>）は、取引自体（<code>Trade</code>）または担保（<code>Collateral</code>）の 1 時点の評価レコードを表します。各属性の役割と制約は次のとおりです。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 22%;">属性名・型・多重度</th>
+            <th style="width: 22%;">列挙値 / 継承元</th>
+            <th style="width: 34%;">FX 実務でのマッピング指針</th>
+            <th style="width: 22%;">一次ソース根拠</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>amount</code><br /><code>Money (1..1)</code></td>
+            <td><code>Money extends Quantity</code>（通貨単位必須・負値許容）</td>
+            <td>評価額と評価通貨を格納します。<code>Money</code> は <code>NonNegativeQuantity</code> ではなく <code>Quantity</code> を継承するため、自社視点で評価損（負の MtM、例：<code>-250000 USD</code>）をそのままマイナス数値で格納できます。</td>
+            <td><code>event-common-type.rosetta:L283</code><br /><code>observable-asset-type.rosetta:L245-L249</code></td>
+          </tr>
+          <tr>
+            <td><code>timestamp</code><br /><code>zonedDateTime (1..1)</code></td>
+            <td>ISO 8601 + タイムゾーン</td>
+            <td>時価評価の基準日時（例：NY Close <code>2026-06-30T17:00:00-04:00</code> や東京引け <code>2026-06-30T15:00:00+09:00</code>）。タイムゾーン省略不可です。</td>
+            <td><code>event-common-type.rosetta:L284</code></td>
+          </tr>
+          <tr>
+            <td><code>method</code><br /><code>ValuationTypeEnum (0..1)</code></td>
+            <td><code>MarkToMarket</code><br /><code>MarkToModel</code></td>
+            <td>自社で算出した評価手法。流動性の高い FX Forward / NDF は <code>MarkToMarket</code>、インプライド・ボラティリティ曲面等を用いる FX オプションは <code>MarkToModel</code> を指定します。</td>
+            <td><code>event-common-type.rosetta:L285</code><br /><code>event-common-enum.rosetta:L159-L161</code></td>
+          </tr>
+          <tr>
+            <td><code>source</code><br /><code>ValuationSourceEnum (0..1)</code></td>
+            <td><code>CentralCounterparty</code></td>
+            <td>清算機関（LCH ForexClear 等の CCP）から提供された時価をそのまま採用する場合に指定します。<strong><code>condition ValuationType</code> により <code>method</code> と <code>source</code> は <code>required choice</code>（どちらか一方のみ必須）</strong>です。</td>
+            <td><code>event-common-type.rosetta:L286, L292-L293</code><br /><code>event-common-enum.rosetta:L163-L164</code></td>
+          </tr>
+          <tr>
+            <td><code>scope</code><br /><code>ValuationScopeEnum (1..1)</code></td>
+            <td><code>Trade</code><br /><code>Collateral</code></td>
+            <td>評価対象が取引本体（<code>Trade</code>）か取引に紐づく担保（<code>Collateral</code>）かを必須で区別します。同一の <code>ValuationInstruction</code> 内に両スコープの評価を並べて渡すことも可能です。</td>
+            <td><code>event-common-type.rosetta:L287</code><br /><code>event-common-enum.rosetta:L166-L168</code></td>
+          </tr>
+          <tr>
+            <td><code>delta</code><br /><code>number (0..1)</code></td>
+            <td>実数（通常 <code>-1</code>〜<code>+1</code> 等）</td>
+            <td>原資産（為替レート）変化に対するオプション価値の変化率。一次ソースの解説どおり <strong>FX オプション（<code>OptionPayout</code>）向け</strong>の属性であり、EMIR Refit / CFTC 等の日次デルタ報告にも対応します。FX Forward では通常省略します。</td>
+            <td><code>event-common-type.rosetta:L288</code></td>
+          </tr>
+          <tr>
+            <td><code>valuationTiming</code><br /><code>PriceTimingEnum (0..1)</code></td>
+            <td><code>ClosingPrice</code><br /><code>OpeningPrice</code></td>
+            <td>営業日内のどの時点の市場価格に基づく評価かを示します（EOD 評価では <code>ClosingPrice</code>）。</td>
+            <td><code>event-common-type.rosetta:L289</code><br /><code>event-common-enum.rosetta:L170-L172</code></td>
+          </tr>
+          <tr>
+            <td><code>priceComponent</code><br /><code>Price (0..1)</code></td>
+            <td><code>Price extends PriceSchedule</code></td>
+            <td>時価算出の根拠となった市場レート（例：評価時点の USD/JPY フォワードレート <code>151.88</code>、<code>priceType: ExchangeRate</code>）を監査用に添えます。</td>
+            <td><code>event-common-type.rosetta:L290</code></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>2-2. <code>ValuationInstruction</code> と <code>Create_Valuation</code>（履歴上書き vs 追記）</h3>
+      <p>
+        <code>ValuationInstruction</code>（<span class="cite-badge">event-common-type.rosetta:L109-L111</span>）は <code>valuation Valuation (1..*)</code> と <code>replace boolean (1..1)</code> の 2 属性で構成され、状態遷移ディスパッチャ <code>Create_TradeState</code>（<span class="cite-badge">event-common-func.rosetta:L2147-L2240</span>）の中では <strong>第 10 段階</strong>（<code>observation</code> の直後、<code>stockSplit</code> の直前：<code>L2218-L2221</code>）として <code>Create_Valuation</code>（<span class="cite-badge">event-common-func.rosetta:L1154-L1170</span>）を呼び出します。
+      </p>
+      <ul>
+        <li><strong><code>replace = True</code>（最新スナップショット置換運用）</strong>：<code>Create_Valuation</code> は <code>beforeValuationHistory</code> を空配列 <code>[]</code> にしてから新しい <code>instruction -&gt; valuation</code> を格納します。数年物の FX オプションや長期 FX Forward で日次評価を <code>TradeState</code> へ累積し続けると JSON ペイロードが肥大化するため、規制報告連携や最新残高スナップショット用途では <code>replace = True</code> を採用し、過去時価は過去の <code>BusinessEvent</code> / <code>WorkflowStep</code> 履歴（イベントストア）側で追跡する設計が実務的です。</li>
+        <li><strong><code>replace = False</code>（時系列履歴追記運用）</strong>：既存の <code>before -&gt; valuationHistory</code> を保持したまま新しい <code>Valuation</code> を末尾へ追記します。短期取引や同一日内の複数ソース評価（例：<code>Trade</code> スコープと <code>Collateral</code> スコープの順次記録、あるいは東京引け・NY 引けの並列保持）を 1 つの <code>TradeState</code> 内で完結させたい場合に適しています。</li>
+      </ul>
+
+      <div class="code-header">
+        <span>FX Vanilla Call Option（Trade #4）の日次時価評価 &amp; Delta 更新（ValuationInstruction の JSON 例）</span>
+      </div>
+      <pre><code>{
+  "eventDate": "2026-06-30",
+  "instruction": [
+    {
+      "before": { "@ref": "tradeState-fx-option-004" },
+      "primitiveInstruction": {
+        "valuation": {
+          "replace": true,
+          "valuation": [
+            {
+              "amount": {
+                "value": 82000.0,
+                "unit": { "currency": { "@data": "USD" } }
+              },
+              "timestamp": "2026-06-30T17:00:00-04:00",
+              "method": "MarkToModel",
+              "scope": "Trade",
+              "delta": 0.42,
+              "valuationTiming": "ClosingPrice",
+              "priceComponent": {
+                "value": 151.88,
+                "unit": { "currency": { "@data": "JPY" } },
+                "perUnitOf": { "currency": { "@data": "USD" } },
+                "priceType": "ExchangeRate"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}</code></pre>
+
+      <h3>2-3. <code>Qualify_ValuationUpdate</code> の判定条件と運用上の注意点</h3>
+      <p>
+        時価評価イベントを分類する <code>Qualify_ValuationUpdate</code>（<span class="cite-badge">event-qualification-func.rosetta:L862-L869</span>）の判定式は簡潔ですが、設計レビューで見落としやすい 3 つの制約を含んでいます。
+      </p>
+      <div class="code-header">
+        <span>event-qualification-func.rosetta (L862-L869)</span>
+      </div>
+      <pre><code><span class="kw">func</span> <span class="fn">Qualify_ValuationUpdate</span>:
+    <span class="mt">[qualification BusinessEvent]</span>
+    <span class="kw">inputs</span>: businessEvent <span class="ty">BusinessEvent</span> (1..1)
+    <span class="kw">output</span>: is_event <span class="ty">boolean</span> (1..1)
+    <span class="kw">alias</span> instruction: businessEvent -&gt; instruction <span class="kw">only-element</span>
+    <span class="kw">set</span> is_event: instruction -&gt; primitiveInstruction -&gt; valuation <span class="kw">only exists</span></code></pre>
+      <ul>
+        <li><strong>1 取引＝1 <code>BusinessEvent</code> 前提（<code>only-element</code>）</strong>：<code>businessEvent -&gt; instruction only-element</code> を使用しているため、ポートフォリオ内の 50 取引の EOD 時価を 1 つの <code>BusinessEvent</code> の <code>instruction</code> 配列（50 件）へまとめて投入すると <code>Qualify_ValuationUpdate</code> は成立しません。Qualification を通す場合は <strong>1 取引につき 1 <code>BusinessEvent</code></strong> を生成します（ワークフロー層で複数ステップを束ねる場合は <code>Workflow -&gt; steps (1..*)</code>（<code>event-workflow-type.rosetta:L67-L69</code>）を利用します）。</li>
+        <li><strong>他プリミティブとの混在不可（<code>only exists</code>）</strong>：<code>valuation only exists</code> のため、同一 <code>Instruction</code> に <code>transfer</code> や <code>reset</code> を併記すると <code>Qualify_ValuationUpdate</code> は <code>False</code> になります。</li>
+        <li><strong><code>EventIntentEnum</code> には <code>Valuation</code> が存在しない</strong>：取引向けの <code>EventIntentEnum</code>（<code>event-common-enum.rosetta:L27-L50</code>）には <code>Valuation</code> 値がなく、<code>BusinessEvent -&gt; intent</code> は空のまま <code>primitiveInstruction -&gt; valuation only exists</code> だけで自動判定されます。一方、合算ポジション向けの <code>PositionEventIntentEnum</code>（<code>event-common-enum.rosetta:L52-L60</code>）には <code>Valuation</code>（<code>L60</code>）が定義されており、2 系統で扱いが異なります。</li>
+      </ul>
+
+      <div class="callout">
+        <div class="callout-title">補足：コンセンサス・プライシング報告用の <code>TradePricingReport</code></div>
+        <p style="margin-bottom: 0;">
+          外部ベンダ（Totem 等）のコンセンサス・プライシングへ取引のプライシング条件を提出する用途には、<code>Valuation</code> とは別に <code>TradePricingReport</code>（<span class="cite-badge">event-common-type.rosetta:L684-L687</span>）が定義されています。対象取引（<code>trade Trade (1..1)</code>）、基準スナップショット時刻（<code>pricingTime TimeZone (1..1)</code>）、および CSA 担保の割引カーブ基準金利（<code>discountingIndex FloatingRateIndexEnum (0..1)</code>）を保持します。
+        </p>
+      </div>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">※ドキュメントとの差分・注意点：<code>docs/event-model.md</code> の旧記述との乖離</div>
+        <p style="margin-bottom: 0;">
+          二次資料である <code>common-domain-model/docs/event-model.md</code> の <code>TradeState</code> コード抜粋では <code>trade</code> / <code>state</code> / <code>resetHistory</code> / <code>transferHistory</code> の 4 属性のみが記載され、<code>observationHistory</code> と <code>valuationHistory</code> が欠落しています。同様に、同ドキュメントの <code>PrimitiveInstruction</code> 解説も「9 つの基本プリミティブ」で止まっています。現行の一次ソース（<code>event-common-type.rosetta:L45-L58, L198-L206</code>）では <code>indexTransition</code>・<code>stockSplit</code>・<code>observation</code>・<code>valuation</code> を加えた <strong>13 プリミティブ</strong> と <strong><code>TradeState -&gt; valuationHistory Valuation (0..*)</code></strong> が正式に定義されているため、必ず <code>.rosetta</code> を正として参照してください。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 3: FxMarkToMarket & InterpolateForwardRate -->
+    <section>
+      <h2>3. FX 時価計算関数 <code>FxMarkToMarket</code> と <code>InterpolateForwardRate</code> の構造・適用境界</h2>
+      <p>
+        CDM は評価結果の格納スキーマ（<code>Valuation</code>）に加え、<code>event-position-func.rosetta</code> 内に FX フォワード向けのサンプル時価評価関数 <code>FxMarkToMarket</code>（<span class="cite-badge">event-position-func.rosetta:L9-L41</span>）と外部レート補間インターフェース <code>InterpolateForwardRate</code>（<span class="cite-badge">event-position-func.rosetta:L43-L48</span>）を定義しています。実務システムでこれをそのまま使うか、外部プライサーの結果を <code>ValuationInstruction</code> で流し込むかを判断するため、実装ロジックと前提条件を正確に読み解きましょう。
+      </p>
+
+      <h3>3-1. <code>FxMarkToMarket</code> の計算式と単体テストの検証結果</h3>
+      <p>
+        <code>FxMarkToMarket</code> は <code>Trade</code> を受け取り、<code>condition SettlementPayoutExists</code>（<code>event-position-func.rosetta:L38-L39</code>）で <code>SettlementPayout</code> の存在を検証したうえで、<code>InterpolateForwardRate(settlementPayout)</code> から取得した補間フォワードレート <i>F</i><sub>interp</sub> を使って次の式（<code>L41</code>）で時価を算出します。
+      </p>
+
+      <div style="background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 6px; padding: 1.1rem 1.4rem; margin: 1rem 0 1.4rem; overflow-x: auto;">
+        <math display="block">
+          <mrow>
+            <mi>MtM</mi>
+            <mo>=</mo>
+            <mrow>
+              <mo>(</mo>
+              <mfrac>
+                <msub><mi>Q</mi><mi>quoted</mi></msub>
+                <msub><mi>F</mi><mi>interp</mi></msub>
+              </mfrac>
+              <mo>&minus;</mo>
+              <msub><mi>Q</mi><mi>base</mi></msub>
+              <mo>)</mo>
+            </mrow>
+            <mo>&times;</mo>
+            <msub><mi>F</mi><mi>interp</mi></msub>
+            <mo>=</mo>
+            <msub><mi>Q</mi><mi>quoted</mi></msub>
+            <mo>&minus;</mo>
+            <msub><mi>Q</mi><mi>base</mi></msub>
+            <mo>&times;</mo>
+            <msub><mi>F</mi><mi>interp</mi></msub>
+          </mrow>
+        </math>
+      </div>
+
+      <p>
+        ここで、<code>quotedCurrency</code> は <code>price -&gt; unit -&gt; currency</code>（レート分子側の通貨）、<code>baseCurrency</code> は <code>price -&gt; perUnitOf -&gt; currency</code>（レート分母側の基準通貨）から抽出され、出力 <code>value</code> は <strong><code>quotedCurrency</code> 建て</strong>の金額になります。リポジトリ付属の単体テスト <code>FxMarkToMarketTest.java</code>（<code>src/test/java/cdm/event/position/functions/FxMarkToMarketTest.java:L27-L56</code>）では、モックの <code>InterpolateForwardRate = 1.5</code> に対して次の 2 ケースが検証されています。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 18%;">テストケース</th>
+            <th style="width: 24%;">レート建て方（<code>unit</code> / <code>perUnitOf</code>）</th>
+            <th style="width: 22%;">2 通貨数量</th>
+            <th style="width: 16%;">補間レート <i>F</i><sub>interp</sub></th>
+            <th style="width: 20%;">算出結果（<code>value</code>）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>shouldCalculate</code><br />（<code>FxMarkToMarketTest.java:L42-L46</code>）</td>
+            <td><code>USD</code> per <code>EUR</code><br />（<code>quoted=USD</code>, <code>base=EUR</code>）</td>
+            <td><code>Q<sub>quoted</sub> = 12,500,000 USD</code><br /><code>Q<sub>base</sub> = 10,000,000 EUR</code></td>
+            <td><code>1.5</code><br />（USD/EUR）</td>
+            <td><code>&minus;2,500,000</code><br />（USD 建て）</td>
+          </tr>
+          <tr>
+            <td><code>shouldRespectBaseVsQuotedCurrency</code><br />（<code>FxMarkToMarketTest.java:L52-L56</code>）</td>
+            <td><code>EUR</code> per <code>USD</code><br />（<code>quoted=EUR</code>, <code>base=USD</code>）</td>
+            <td><code>Q<sub>quoted</sub> = 10,000,000 EUR</code><br /><code>Q<sub>base</sub> = 12,500,000 USD</code></td>
+            <td><code>1.5</code><br />（EUR/USD）</td>
+            <td><code>&minus;8,750,000</code><br />（EUR 建て）</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>3-2. <code>InterpolateForwardRate</code> の外部実装フックと実務上の 5 つの適用限界</h3>
+      <p>
+        <code>InterpolateForwardRate</code>（<span class="cite-badge">event-position-func.rosetta:L43-L48</span>）は <code>[codeImplementation]</code> アノテーションが付与されており、スポットレート・スワップポイントカーブの補間ロジックは CDM 側で固定せず、採用機関のマーケットデータ基盤を DI（依存性注入）で接続する設計です。一方で、<code>FxMarkToMarket</code> 本体は「メンバー機関提供のサンプル計算」であり、実務の FX Booking システムへそのまま適用するには次の 5 点の限界があります。
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 22%;">検証観点</th>
+            <th style="width: 38%;"><code>FxMarkToMarket</code> 一次ソースの挙動・制約</th>
+            <th style="width: 40%;">実務システムでの設計対応</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>① <code>PriceQuantity</code> 構造の前提差異</strong></td>
+            <td><code>quantities</code>（<code>event-position-func.rosetta:L28-L35</code>）が <code>tradeLot only-element -&gt; priceQuantity -&gt; quantity</code> の配列から <code>quotedCurrency</code> と <code>baseCurrency</code> の 2 通貨を取得する前提（<code>FxMarkToMarketTest.java:L58-L85</code> でも <code>PriceQuantity</code> を 2 要素に分割格納）。</td>
+            <td>Lesson 0003〜0004 で確認した FpML 取り込み標準（単一 <code>PriceQuantity</code> 内に <code>quantity</code>［基準通貨］＋ <code>price -&gt; derivedQuantity</code>［対価通貨］）では <code>priceQuantity -&gt; quantity</code> に 1 通貨しか存在せず <code>quotedQuantity</code> が空になる。自社の <code>PriceQuantity</code> 格納方式と不整合が起きないか必ず確認する。</td>
+          </tr>
+          <tr>
+            <td><strong>② 単一 Payout・単一 TradeLot 限定</strong></td>
+            <td><code>payout as SettlementPayout only-element</code>（<code>event-position-func.rosetta:L16</code>）および <code>trade -&gt; tradeLot only-element</code>（<code>event-position-func.rosetta:L28</code>）を使用。</td>
+            <td>Near / Far の 2 レッグを持つ <strong>FX Swap / NDS</strong> や、増額（<code>Increase</code>）で複数 <code>TradeLot</code> を持つ取引では評価不能となるため、レッグ単位・ロット単位に展開して外部計算する。</td>
+          </tr>
+          <tr>
+            <td><strong>③ 売買方向（<code>payerReceiver</code>）の未参照</strong></td>
+            <td><code>settlementPayout -&gt; payerReceiver</code> を参照せず、常に <i>Q</i><sub>quoted</sub> &minus; <i>Q</i><sub>base</sub> &times; <i>F</i><sub>interp</sub> を算出。</td>
+            <td>基準通貨買い（Buy Base）か売り（Sell Base）かに応じて符号反転が必要。自社視点（<code>Party1</code> / <code>Party2</code>）に応じた符号ルールを外部評価層で統一する。</td>
+          </tr>
+          <tr>
+            <td><strong>④ 現在価値割引（Discounting）の省略</strong></td>
+            <td>満期日のフォワード差額（Undiscounted Value）のみを計算しており、ディスカウントファクタを掛けていない。</td>
+            <td>CSA 担保付き取引では担保通貨の OIS 割引カーブによる現在価値（PV）が必須。外部プライサーで割引後 MtM を算出し、結果を <code>ValuationInstruction</code> で格納する。</td>
+          </tr>
+          <tr>
+            <td><strong>⑤ FX オプション非対応</strong></td>
+            <td><code>condition SettlementPayoutExists</code>（<code>event-position-func.rosetta:L38-L39</code>）により <code>OptionPayout</code> は対象外。</td>
+            <td>FX Vanilla / NDO / Barrier / Asian 等のオプションは外部モデル（Black-Scholes / モンテカルロ等）で時価と <code>delta</code> を計算し、<code>Valuation</code>（<code>method: MarkToModel</code>）として登録する。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 4: Compression & Portfolio Rebalancing -->
+    <section>
+      <h2>4. 多対一・多対多のポートフォリオイベント（コンプレッション &amp; リバランシング）</h2>
+      <p>
+        同一のカウンターパーティ間や CCP 上で FX Forward・NDF 取引が積み上がると、純エクスポージャー（Net Risk）は小さくても、グロス想定元本（Gross Notional）や管理件数が膨らみ、レバレッジ比率規制・SA-CCR 資本コスト・オペレーション負荷が増大します。これを解消する 2 つの代表的手続きが <strong>コンプレッション（Compression）</strong> と <strong>ポートフォリオ・リバランシング（Portfolio Rebalancing）</strong> です。
+      </p>
+
+      <h3>4-1. コンプレッションの正規 CDM 構成（複数 <code>quantityChange</code> ＋ 1 <code>execution</code> の原子的実行）</h3>
+      <p>
+        コンプレッションは、既存の複数取引（<i>N</i> &ge; 2 本）を全解約または一部減額すると同時に、残存リスクを再現する新規の代替取引（通常 1 本）を約定する操作です。CDM では「既存取引の終了」と「代替取引の生成」が別々に起きる中途半端な状態を防ぐため、<strong>単一の <code>BusinessEvent</code> の <code>instruction (0..*)</code> 配列へ全命令を並列配置して原子的に実行</strong>します。
+      </p>
+      <p>
+        リポジトリ内の検証済みテストケース（<span class="cite-badge">functions/business-event/compression/compression-func-input.json</span>・<code>compression-func-output.json</code>・<code>compression-func.md</code>）では、3 本の既存取引（<code>LEI1RPT0001EEE</code>, <code>FFF</code>, <code>GGG</code>）を全解約し、1 本の新規取引（<code>LEI1RPT0003EFG</code>）へ統合する構造が次のように組まれています。これを共通ケースの FX Forward 3 本 &rarr; 1 本圧縮に当てはめると以下の形になります。
+      </p>
+
+      <div class="code-header">
+        <span>FX Forward 3 本 &rarr; 1 本圧縮の BusinessEvent 構造（compression-func-input/output.json 準拠）</span>
+      </div>
+      <pre><code>{
+  "intent": "Compression",
+  "eventDate": "2026-06-30",
+  "instruction": [
+    {
+      "before": { "@ref": "tradeState-fwd-001" },   // USD +10M 買 @150.00 -> 全解約
+      "primitiveInstruction": {
+        "quantityChange": {
+          "direction": "Replace",
+          "change": [ { "quantity": { "value": 0.0, "unit": { "currency": { "@data": "USD" } } } } ]
+        }
+      }
+    },
+    {
+      "before": { "@ref": "tradeState-fwd-002" },   // USD -6M 売 @151.00 -> 全解約
+      "primitiveInstruction": {
+        "quantityChange": {
+          "direction": "Replace",
+          "change": [ { "quantity": { "value": 0.0, "unit": { "currency": { "@data": "USD" } } } } ]
+        }
+      }
+    },
+    {
+      "before": { "@ref": "tradeState-fwd-003" },   // USD +2M 買 @149.50 -> 全解約
+      "primitiveInstruction": {
+        "quantityChange": {
+          "direction": "Replace",
+          "change": [ { "quantity": { "value": 0.0, "unit": { "currency": { "@data": "USD" } } } } ]
+        }
+      }
+    },
+    {
+      // 新規統合取引には before を置かない（Instruction -> condition NewTrade 準拠）
+      "primitiveInstruction": {
+        "execution": {
+          "tradeDate": { "@data": "2026-06-30" },
+          "tradeIdentifier": [ { "assignedIdentifier": [ { "identifier": { "@data": "FX-COMP-005" } } ] } ],
+          "product": { /* 同一バリュー日 2026-09-30 の USD/JPY FX Forward SettlementPayout */ },
+          "priceQuantity": [ /* Net USD 6M 買 / JPY 900M 売（圧縮レート @150.00） */ ],
+          "counterparty": [ /* Bank A (Party1) / Bank B (Party2) */ ],
+          "parties": [ /* Bank A, Bank B */ ],
+          "executionDetails": { "executionType": "OffFacility" }
+        }
+      }
+    }
+  ]
+  // Create_BusinessEvent 実行後の after には 4 件の TradeState が出力される：
+  //   after[0..2]: Trade #1〜#3（quantity = 0.0, positionState = Closed, closedState = Terminated）
+  //   after[3]   : Trade #5（Net USD 6M, positionState = Executed）
+}</code></pre>
+
+      <p>
+        <code>Create_BusinessEvent</code>（<span class="cite-badge">event-common-func.rosetta:L2110-L2142</span>）は <code>instruction</code> 配列の各要素に対して <code>Create_TradeState</code> を適用して <code>flatten</code> するため、入力 4 命令（解約 3＋新規 1）から出力 4 件の <code>after</code>（閉鎖済み <code>TradeState</code> 3 件＋新規オープン <code>TradeState</code> 1 件）が 1 回のイベントで生成されます。なお、既存取引を全解約せず一部だけ減額する部分圧縮（Blended / Partial Compression）では、該当取引の <code>quantityChange -&gt; direction</code> を <code>Decrease</code>（または残存額への <code>Replace</code>）とします。
+      </p>
+
+      <h3>4-2. <code>Qualify_Compression</code> vs <code>Qualify_PortfolioRebalancing</code> の一次ソース比較</h3>
+      <p>
+        ポートフォリオ・リバランシングは、既存取引を解約（<code>quantityChange</code>）せず、カウンターパーティ間のリスク（為替デルタや金利感応度等）を相殺する新規取引（Offsetting Trades）を追加投入する手法です。<code>event-qualification-func.rosetta</code> における 2 つの判定関数の違いを整理します。
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 18%;">比較項目</th>
+            <th style="width: 41%;">コンプレッション（<code>Qualify_Compression</code>）</th>
+            <th style="width: 41%;">ポートフォリオ・リバランシング（<code>Qualify_PortfolioRebalancing</code>）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>金融実務の目的</strong></td>
+            <td>既存取引を終了・減額して統合し、<strong>グロス想定元本・取引本数</strong>を削減する（例：TriOptima triReduce、CCP 圧縮）。</td>
+            <td>既存取引は残したまま<strong>相殺用の新規取引（Offsetting Trades）</strong>を追加し、カウンターパーティ間のリスクエクスポージャーを再均衡化する（例：Quantile 等のリスク最適化）。</td>
+          </tr>
+          <tr>
+            <td><strong>一次ソース判定式</strong></td>
+            <td><code>event-qualification-func.rosetta:L139-L146</code>：<br /><code>execution count = 1 and quantityChange count &gt; 1</code></td>
+            <td><code>event-qualification-func.rosetta:L536-L544</code>：<br /><code>intent = EventIntentEnum -&gt; PortfolioRebalancing and execution exists</code></td>
+          </tr>
+          <tr>
+            <td><strong><code>EventIntentEnum</code> の要否</strong></td>
+            <td><code>EventIntentEnum -&gt; Compression</code>（<code>event-common-enum.rosetta:L31</code>）が存在し、<code>compression-func-output.json:L6</code> でも設定されている。ただし現行 <code>Qualify_Compression</code> の <code>set is_event:</code> 判定式自体は <code>intent</code> を参照していない。</td>
+            <td><strong>必須</strong>。<code>EventIntentEnum -&gt; PortfolioRebalancing</code>（<code>event-common-enum.rosetta:L47</code>）がないと、単なる <code>Qualify_Execution</code> との区別がつかないため判定式で明示チェックしている。</td>
+          </tr>
+          <tr>
+            <td><strong>新規約定本数（<code>execution</code>）</strong></td>
+            <td><strong>厳密に 1 本</strong>（<code>execution count = 1</code>）。</td>
+            <td><strong>1 本以上</strong>（<code>execution exists</code>）。複数本のオフセット取引を同時投入しても <code>True</code> になる。</td>
+          </tr>
+          <tr>
+            <td><strong>既存取引への操作</strong></td>
+            <td>2 本以上の <code>quantityChange</code> が必須（<code>quantityChange count &gt; 1</code>）。全解約（<code>0</code> へ <code>Replace</code>）でも一部減額（<code>Decrease</code>）でも該当。</td>
+            <td>不要（既存取引を変更しない）。</td>
+          </tr>
+          <tr>
+            <td><strong>専用ビルダー関数</strong></td>
+            <td><code>InstructionFunctionEnum -&gt; Compression</code>（<code>event-common-enum.rosetta:L78</code>）はあるが、<code>event-common-func.rosetta</code> に専用 <code>Create_Compression*</code> はなく、<code>Create_BusinessEvent</code> へ複数 <code>Instruction</code> を直接渡す。</td>
+            <td>専用ビルダー関数はなく、<code>Create_BusinessEvent</code> へ <code>intent = PortfolioRebalancing</code> と <code>execution</code> 命令群を渡す。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">設計レビューで確認すべき <code>Qualify_Compression</code> / <code>Qualify_PortfolioRebalancing</code> の 3 つのエッジケース</div>
+        <ul style="margin-bottom: 0;">
+          <li><strong>① 完全相殺（Full Tear-up：新規 0 本）および多対多圧縮（新規 2 本以上）</strong>：実務の多国間圧縮（Multilateral Compression）では、買・売が同額で新規代替取引が <strong>0 本</strong>になるケース（Full Tear-up）や、異なる満期・通貨バケットへ <strong>2 本以上</strong>の新規取引を生成するケースが頻出します。しかし現行 <code>Qualify_Compression</code>（<code>event-qualification-func.rosetta:L145-L146</code>）は <code>execution count = 1</code> に固定されているため、0 本または 2 本以上の圧縮では <code>Qualify_Compression</code> が <code>False</code> になります。実務システムでは <code>BusinessEvent -&gt; intent = Compression</code> を必ず付与した上で、Qualification 結果だけに依存しない識別設計（または多対多対応の自社拡張ルール）を用意する必要があります。</li>
+          <li><strong>② 圧縮に伴う調整金（Compression Cash Settlement / Fee）の併記</strong>：圧縮前後で既存取引群の現在価値合計と新規取引の現在価値に差額が生じる場合、差額を現金移転（<code>UnscheduledTransfer</code>）で清算します。<code>Qualify_Compression</code> は <code>only exists</code> ではなく <code>count</code> 判定のため、既存取引側の <code>Instruction</code> に <code>transfer</code> を併記しても <code>execution count = 1 and quantityChange count &gt; 1</code> を満たして通過します。一方、新規取引側の <code>Instruction</code> は <code>condition NewTrade</code>（<code>event-common-type.rosetta:L41-L43</code>）により <code>before</code> を持てない点に注意してください。</li>
+          <li><strong>③ <code>Qualify_PortfolioRebalancing</code> の将来拡張予定</strong>：一次ソースのコメント（<code>event-qualification-func.rosetta:L537</code>）に <code>// Pending to enhance the logic once portfolios are supported in the model</code> と明記されているとおり、現行モデルでは <code>Portfolio</code> / <code>PortfolioState</code> と <code>BusinessEvent</code> の自動連動ロジックはまだ実装されていません。</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 5: PortfolioState vs CounterpartyPosition -->
+    <section>
+      <h2>5. ポートフォリオ集約とポジションモデルの 2 系統（<code>PortfolioState</code> vs <code>CounterpartyPosition</code>）</h2>
+      <p>
+        CDM の <code>event-position-type.rosetta</code> には、一見似ているものの設計思想と責務が異なる <strong>2 つのポジション／ポートフォリオモデル</strong> が並存しています。FX 実務で「どの業務にどちらの型を選ぶべきか」を誤らないよう、一次ソースの構造と制約を対比して整理します。
+      </p>
+
+      <h3>5-1. 系統 A：イベント集約ビューとしての <code>Portfolio</code> / <code>AggregationParameters</code> / <code>PortfolioState</code></h3>
+      <p>
+        系統 A は、既存の個別取引（<code>TradeState</code>）や業務イベント（<code>WorkflowStep</code>）を特定の切り口でフィルタ・集約し、ある基準時点の保有ポジション一覧（<code>PortfolioState</code>）をスナップショットとして表現するモデルです。
+      </p>
+      <ul>
+        <li><strong><code>Portfolio</code>（<span class="cite-badge">event-position-type.rosetta:L69-L72</span>）</strong>：集約条件である <code>aggregationParameters AggregationParameters (1..1)</code> と、その計算結果である <code>portfolioState PortfolioState (1..1)</code> のペアを持ちます。集約を実行する関数インターフェースとして <code>EvaluatePortfolioState(portfolio) -&gt; portfolioState</code>（<span class="cite-badge">event-position-func.rosetta:L50-L56</span>、<code>[codeImplementation]</code>）が定義されています。</li>
+        <li><strong><code>AggregationParameters</code>（<span class="cite-badge">event-position-type.rosetta:L57-L67</span>）</strong>：どの取引・イベントを集約対象とするかを指定する 7 属性のフィルタ条件です。
+          <ul>
+            <li><code>dateTime zonedDateTime (1..1)</code>：集約基準日時（※docstring には <em>"All the attributes are optional."</em> と書かれていますが、実際の型定義では <code>dateTime</code> のみ <code>(1..1)</code> 必須です）。</li>
+            <li><code>totalPosition boolean (0..1)</code>：基準日までの累積ポジション（<code>True</code>）か、当日分のみ（<code>False</code>）か。</li>
+            <li><code>positionStatus PositionStatusEnum (0..1)</code>：<code>Executed</code> / <code>Formed</code> / <code>Settled</code> / <code>Cancelled</code> / <code>Closed</code>（<span class="cite-badge">event-position-enum.rosetta:L4-L9</span>）による状態絞り込み。</li>
+            <li><code>party Party (0..*) [metadata reference]</code>：法人・カウンターパーティ絞り込み（例：CSA 対象の Bank A &harr; Bank B）。</li>
+            <li><code>product NonTransferableProduct (0..*)</code> / <code>productQualifier string (0..*)</code>：商品インスタンスまたは商品分類名（例：<code>ForeignExchange_Spot_Forward</code>, <code>ForeignExchange_NDF</code>）による絞り込み。</li>
+            <li><code>tradeReference Trade (0..*) [metadata reference]</code>：明示的な取引集合の指定。</li>
+          </ul>
+        </li>
+        <li><strong><code>PortfolioState</code> と <code>Position</code>・<code>Lineage</code>（<span class="cite-badge">event-position-type.rosetta:L31-L55</span>、<span class="cite-badge">event-common-type.rosetta:L509-L515</span>）</strong>：
+          <ul>
+            <li><code>positions Position (0..*)</code>：各要素は <code>Position extends PositionBase</code> で、<code>priceQuantity (1..*)</code>・必須化された <code>product Product (1..1)</code>（<code>override product</code>）・<code>cashBalance Money (0..1)</code>・原取引への <code>tradeReference TradeState (0..1) [metadata reference]</code> を持ちます。なお基底型 <code>PositionBase</code> は <code>condition ProductOrAsset: required choice product, asset</code> を持ち、証券担保明細の <code>CollateralPosition</code>（<code>event-common-type.rosetta:L746-L755</code>）と基底を共有しています。</li>
+            <li><code>lineage Lineage (1..1)</code>：直前のポートフォリオ状態（<code>portfolioStateReference</code>）、差分を生んだ業務ステップ群（<code>eventReference WorkflowStep (0..*)</code>）、および関連取引（<code>tradeReference Trade (0..*)</code>）へのポインタを保持し、ポートフォリオ状態の系譜チェーンを形成します。</li>
+          </ul>
+        </li>
+        <li><strong>担保マージンコール（<code>Exposure</code>）への接続</strong>：Lesson 0015 で確認した <code>Exposure</code>（<span class="cite-badge">event-common-type.rosetta:L706-L711</span>）は <code>tradePortfolio PortfolioState (1..1) [metadata reference]</code> と <code>aggregateValue Money (1..1)</code>・<code>valuationDateTime</code> を結び、<code>MarginCallExposure</code>（<code>L713-L725</code>）へ渡します。<code>Create_ExposureFromTrades</code>（<span class="cite-badge">event-common-func.rosetta:L2321-L2342</span>）は複数 <code>TradeState</code> から <code>Position</code> 配列を組み立てて <code>Exposure -&gt; tradePortfolio</code> を構築するビルダーです。</li>
+      </ul>
+
+      <div class="callout callout-discrepancy">
+        <div class="callout-title">一次ソース検証メモ：<code>PortfolioState</code> の 2 つの <code>condition</code> と <code>Create_ExposureFromTrades</code> の整合注意点</div>
+        <p style="margin-bottom: 0;">
+          <code>PortfolioState</code>（<code>event-position-type.rosetta:L50-L55</code>）には、① <code>condition Initialisation</code>（<code>if lineage -&gt; portfolioStateReference is absent then positions is absent and lineage -&gt; eventReference is absent</code>：初期状態は空ポジション・空イベントであること）と、② <code>condition NonTransferable</code>（<code>positions -&gt; product as NonTransferableProduct exists</code>）の 2 制約があります。ここで、初期状態（<code>positions is absent</code>）では②の <code>exists</code> 評価と衝突する構造になっており、さらに <code>Create_ExposureFromTrades</code>（<code>event-common-func.rosetta:L2321-L2342</code>）は <code>lineage -&gt; portfolioStateReference</code> を設定せず <code>lineage -&gt; tradeReference</code> のみセットしたまま <code>positions</code> を埋めるため、①の <code>Initialisation</code> 制約とも齟齬が生じます。実装で Rune バリデータを厳格実行する場合は、初期空 <code>PortfolioState</code> をダミー起点として <code>portfolioStateReference</code> へ連結するか、バリデーション例外方針を設計段階で合意しておく必要があります。
+        </p>
+      </div>
+
+      <h3>5-2. 系統 B：合算ポジション主体としての <code>CounterpartyPosition</code> / <code>CounterpartyPositionState</code></h3>
+      <p>
+        系統 B は、上場デリバティブ（ETD）や中央清算（CCP）における「複数回の売買約定が 1 つのオープンポジションへ合算（ネッティング）され、その後はポジション単位で増減・移転・権利行使・日次時価評価が行われる」業務モデルに対応します。
+      </p>
+      <ul>
+        <li><strong><code>CounterpartyPosition extends ContractBase</code>（<span class="cite-badge">event-position-type.rosetta:L14-L29</span>）</strong>：
+          <ul>
+            <li><code>ContractBase</code>（<code>contractDetails</code>・<code>executionDetails</code>・<code>collateral</code> の 3 参照）を継承し、ポジション自身の識別子 <code>positionIdentifier PositionIdentifier (0..*)</code>（UTI や社内ポジション ID）、開始日時 <code>openDateTime</code>、構成元の取引参照 <code>tradeReference TradeState (0..*) [metadata reference]</code>、当事者群（<code>party</code> / <code>partyRole</code>：CCP 含む）、および合算後の商品・数量を表す <code>positionBase TradableProduct (1..1)</code> を保持します。</li>
+            <li><code>Trade</code> が <code>TradableProduct</code> を <em>継承（is-a）</em> するのに対し、<code>CounterpartyPosition</code> は <code>positionBase</code> 属性として <em>内包（has-a）</em> する構造です。</li>
+          </ul>
+        </li>
+        <li><strong><code>CounterpartyPositionState</code>（<span class="cite-badge">event-common-type.rosetta:L208-L214</span>）</strong>：
+          <ul>
+            <li><code>[rootType]</code>・<code>[metadata key]</code> を持ち、<code>counterpartyPosition</code>・<code>state</code>・<code>observationHistory</code>・<code>valuationHistory</code> の 4 属性で構成されます。</li>
+            <li><strong><code>TradeState</code> との構造差</strong>：<code>TradeState</code> にある <code>resetHistory</code> と <code>transferHistory</code> が<strong>存在しません</strong>。ポジション単位のキャッシュフロー決済や Fixing リセットを直接記録する用途には作られておらず、観測イベントと時価評価履歴（<code>valuationHistory</code>）のみを保持します。</li>
+          </ul>
+        </li>
+        <li><strong><code>CounterpartyPositionBusinessEvent</code> と <code>PositionEventIntentEnum</code>（<span class="cite-badge">event-common-type.rosetta:L97-L104</span>、<span class="cite-badge">event-common-enum.rosetta:L52-L60</span>）</strong>：
+          <ul>
+            <li><code>WorkflowStep -&gt; counterpartyPositionBusinessEvent</code>（<code>event-workflow-type.rosetta:L42</code>）に格納され、<code>intent PositionEventIntentEnum (1..1)</code> が必須です（7 値：<code>PositionCreation</code>, <code>CorporateActionAdjustment</code>, <code>Decrease</code>, <code>Increase</code>, <code>Transfer</code>, <code>OptionExercise</code>, <code>Valuation</code>）。</li>
+            <li><strong>現行モデルの成熟度境界</strong>：<code>BusinessEvent</code> と異なり <code>EventInstruction</code> を継承せず、<code>instruction</code>（<code>before</code> / <code>primitiveInstruction</code>）属性・<code>eventQualifier</code> 属性・<code>Qualify_*</code> 関数・<code>Create_*</code> 遷移関数のいずれも現行 <code>rosetta-source</code> にはまだ定義されていません（<code>after CounterpartyPositionState (0..*)</code> へ遷移後スナップショットを格納する構造のみ存在）。</li>
+          </ul>
+        </li>
+      </ul>
+
+      <h3>5-3. 3 つの State 型比較と FX 実務での使い分け指針</h3>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 18%;">比較項目</th>
+            <th style="width: 27%;"><code>TradeState</code><br />（個別取引スナップショット）</th>
+            <th style="width: 28%;"><code>PortfolioState</code><br />（イベント集約ビュー）</th>
+            <th style="width: 27%;"><code>CounterpartyPositionState</code><br />（合算ポジション主体）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>一次ソース定義</strong></td>
+            <td><code>event-common-type.rosetta:L198-L206</code></td>
+            <td><code>event-position-type.rosetta:L45-L55</code></td>
+            <td><code>event-common-type.rosetta:L208-L214</code></td>
+          </tr>
+          <tr>
+            <td><strong><code>[rootType]</code> 指定</strong></td>
+            <td>あり（単独シリアライズ可）</td>
+            <td>なし（<code>Portfolio</code> または <code>Exposure</code> から参照）</td>
+            <td>あり（単独シリアライズ可）</td>
+          </tr>
+          <tr>
+            <td><strong>履歴属性</strong></td>
+            <td><code>resetHistory</code>・<code>transferHistory</code>・<code>observationHistory</code>・<code>valuationHistory</code>（4 種すべて）</td>
+            <td>なし（<code>positions</code> と <code>lineage</code> で時点スナップショットを連鎖）</td>
+            <td><code>observationHistory</code>・<code>valuationHistory</code> のみ（<code>resetHistory</code>・<code>transferHistory</code> なし）</td>
+          </tr>
+          <tr>
+            <td><strong>イベント・関数整備度</strong></td>
+            <td><code>BusinessEvent</code>・13 プリミティブ・<code>Create_TradeState</code>・23+ <code>Qualify_*</code> 完備</td>
+            <td><code>EvaluatePortfolioState</code>（<code>[codeImplementation]</code>）、<code>Create_ExposureFromTrades</code> あり</td>
+            <td><code>CounterpartyPositionBusinessEvent</code> のみ（<code>instruction</code> / <code>Create_*</code> / <code>Qualify_*</code> 未定義）</td>
+          </tr>
+          <tr>
+            <td><strong>FX 実務での推奨用途</strong></td>
+            <td><strong>相対 OTC FX の基本単位</strong>（Spot / Forward / Swap / NDF / FX Option の約定〜決済・日次時価評価・圧縮）。</td>
+            <td><strong>CSA 担保エクスポージャー集約・ブック／相手先別残高ビュー</strong>（<code>AggregationParameters</code> フィルタ＋<code>Exposure -&gt; tradePortfolio</code>）。</td>
+            <td><strong>上場 FX 先物・清算口座での合算ポジション管理</strong>（個別取引の決済履歴ではなく合算ポジション残高・時価を追う場合）。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- Section 6: Interactive Mapping Exercise -->
+    <section>
+      <h2>6. 実践演習①：実務データ &harr; CDM マッピング演習（5 問）</h2>
+      <p>
+        日次時価評価・FX 時価計算・コンプレッション・リバランシング・ポートフォリオ集約の実務ケースに対して、一次ソース制約と整合する CDM 設計を選択し、「検証」ボタンで確認してください。
+      </p>
+
+      <div class="mapping-exercise">
+        <!-- Mapping 1 -->
+        <div class="mapping-item"
+          data-answer="1 取引ごとに 1 つの BusinessEvent を作成し、ValuationInstruction（replace: true）内の Valuation に amount（負値も許容される Money）、method: MarkToModel（source は省略）、scope: Trade、delta: 0.42、timestamp（タイムゾーン付き）を設定する"
+          data-explanation="<code>Valuation -&gt; condition ValuationType</code>（<code>event-common-type.rosetta:L292-L293</code>）により <code>method</code> と <code>source</code> は <code>required choice</code> 排他です。また <code>Qualify_ValuationUpdate</code>（<code>event-qualification-func.rosetta:L862-L869</code>）は <code>businessEvent -&gt; instruction only-element</code> かつ <code>valuation only exists</code> を要求するため、1 取引＝1 <code>BusinessEvent</code> で構成し、最新スナップショットのみ保持する場合は <code>replace: true</code> とします。">
+          <div class="mapping-prompt">
+            演習 1：FX Vanilla Call Option の NY 引け時点の自社モデル時価（<code>USD +82,000</code>）と <code>delta = 0.42</code> を、最新スナップショットのみ保持する方針で <code>Qualify_ValuationUpdate</code> 適合のイベントとして記録する場合の正規構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="1 つの BusinessEvent の instruction 配列にポートフォリオ全取引の ValuationInstruction をまとめ、method: MarkToModel と source: CentralCounterparty の両方を設定して intent に EventIntentEnum -> Valuation を指定する">1 つの BusinessEvent の instruction 配列にポートフォリオ全取引の ValuationInstruction をまとめ、method: MarkToModel と source: CentralCounterparty の両方を設定して intent に EventIntentEnum -&gt; Valuation を指定する</option>
+              <option value="1 取引ごとに 1 つの BusinessEvent を作成し、ValuationInstruction（replace: true）内の Valuation に amount（負値も許容される Money）、method: MarkToModel（source は省略）、scope: Trade、delta: 0.42、timestamp（タイムゾーン付き）を設定する">1 取引ごとに 1 つの BusinessEvent を作成し、ValuationInstruction（replace: true）内の Valuation に amount（負値も許容される Money）、method: MarkToModel（source は省略）、scope: Trade、delta: 0.42、timestamp（タイムゾーン付き）を設定する</option>
+              <option value="TradeState -> resetHistory に時価を Reset として格納し、オプションの delta は OptionPayout -> optionStrike に上書き記録する">TradeState -&gt; resetHistory に時価を Reset として格納し、オプションの delta は OptionPayout -&gt; optionStrike に上書き記録する</option>
+              <option value="ValuationInstruction（replace: false）を TransferInstruction と同じ Instruction 内に併記すれば、過去の評価履歴を消しつつ Qualify_ValuationUpdate も通過する">ValuationInstruction（replace: false）を TransferInstruction と同じ Instruction 内に併記すれば、過去の評価履歴を消しつつ Qualify_ValuationUpdate も通過する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 2 -->
+        <div class="mapping-item"
+          data-answer="FxMarkToMarket は単一 SettlementPayout・単一 TradeLot・2 要素 PriceQuantity の未割引・方向非考慮サンプルであるため、CSA OIS 割引や FX Swap / Option を含む本番評価は外部プライサーで算出し、結果を ValuationInstruction で格納する"
+          data-explanation="<code>FxMarkToMarket</code>（<code>event-position-func.rosetta:L9-L41</code>）は <code>payout as SettlementPayout only-element</code>（<code>L16</code>）・<code>tradeLot only-element</code>（<code>L28</code>）・2 要素 <code>priceQuantity -&gt; quantity</code> 取得を前提とし、<code>payerReceiver</code> 方向と現在価値割引を含みません。本番評価では外部プライサーの算出値を <code>Valuation</code> へ格納します。">
+          <div class="mapping-prompt">
+            演習 2：CSA 担保付きの FX Forward（<code>derivedQuantity</code> 形式）、FX Swap（2 レッグ）、FX Option が混在するデスクの日次時価評価基盤を設計する際、<code>FxMarkToMarket</code> 関数の位置づけとして適切な判断は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="FxMarkToMarket は FX Swap の 2 レッグと OptionPayout のデルタ計算まで組み込み済みのため、InterpolateForwardRate だけ実装すれば全商品を OIS 割引 PV で評価できる">FxMarkToMarket は FX Swap の 2 レッグと OptionPayout のデルタ計算まで組み込み済みのため、InterpolateForwardRate だけ実装すれば全商品を OIS 割引 PV で評価できる</option>
+              <option value="FxMarkToMarket は単一 SettlementPayout・単一 TradeLot・2 要素 PriceQuantity の未割引・方向非考慮サンプルであるため、CSA OIS 割引や FX Swap / Option を含む本番評価は外部プライサーで算出し、結果を ValuationInstruction で格納する">FxMarkToMarket は単一 SettlementPayout・単一 TradeLot・2 要素 PriceQuantity の未割引・方向非考慮サンプルであるため、CSA OIS 割引や FX Swap / Option を含む本番評価は外部プライサーで算出し、結果を ValuationInstruction で格納する</option>
+              <option value="FxMarkToMarket の出力は常に baseCurrency 建ての現在価値になるため、quotedCurrency への換算処理だけ追加すれば derivedQuantity 形式の FX Forward にも無修正で使える">FxMarkToMarket の出力は常に baseCurrency 建ての現在価値になるため、quotedCurrency への換算処理だけ追加すれば derivedQuantity 形式の FX Forward にも無修正で使える</option>
+              <option value="InterpolateForwardRate は CDM 内部に標準カーブ補間アルゴリズムが実装済みなので、外部マーケットデータ基盤を接続する必要はない">InterpolateForwardRate は CDM 内部に標準カーブ補間アルゴリズムが実装済みなので、外部マーケットデータ基盤を接続する必要はない</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 3 -->
+        <div class="mapping-item"
+          data-answer="単一 BusinessEvent（intent: Compression）の instruction 配列に、既存 3 取引それぞれの quantityChange（Replace -> 0.0）命令 3 件と、before なしの新規統合取引 execution 命令 1 件を並列配置し、Create_BusinessEvent で原子的に実行する"
+          data-explanation="検証済みサンプル <code>compression-func-input.json</code> / <code>output.json</code> および <code>Qualify_Compression</code>（<code>event-qualification-func.rosetta:L139-L146</code>：<code>execution count = 1 and quantityChange count &gt; 1</code>）に従い、同一 <code>BusinessEvent</code> 内に複数 <code>quantityChange</code> と 1 <code>execution</code>（<code>condition NewTrade</code> により <code>before</code> なし）を並列配置します。">
+          <div class="mapping-prompt">
+            演習 3：同一バリュー日の FX Forward 3 本（Trade #1〜#3）を全解約し、純リスク相当の新規 FX Forward 1 本（Trade #5）へ統合するコンプレッションの正規 CDM 構成は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="Trade #1 に対する SplitInstruction の breakdown 内に Trade #2・#3 の解約と Trade #5 の生成をすべて入れ子にする">Trade #1 に対する SplitInstruction の breakdown 内に Trade #2・#3 の解約と Trade #5 の生成をすべて入れ子にする</option>
+              <option value="既存 3 取引の解約 BusinessEvent を 3 回に分けて実行した後、別の BusinessEvent で Trade #5 を新規約定すれば Qualify_Compression が成立する">既存 3 取引の解約 BusinessEvent を 3 回に分けて実行した後、別の BusinessEvent で Trade #5 を新規約定すれば Qualify_Compression が成立する</option>
+              <option value="単一 BusinessEvent（intent: Compression）の instruction 配列に、既存 3 取引それぞれの quantityChange（Replace -> 0.0）命令 3 件と、before なしの新規統合取引 execution 命令 1 件を並列配置し、Create_BusinessEvent で原子的に実行する">単一 BusinessEvent（intent: Compression）の instruction 配列に、既存 3 取引それぞれの quantityChange（Replace -&gt; 0.0）命令 3 件と、before なしの新規統合取引 execution 命令 1 件を並列配置し、Create_BusinessEvent で原子的に実行する</option>
+              <option value="Create_CompressionInstruction 関数に Trade #1〜#3 を渡して 1 本の TradeState へ直接マージし、元の 3 取引は after から除外する">Create_CompressionInstruction 関数に Trade #1〜#3 を渡して 1 本の TradeState へ直接マージし、元の 3 取引は after から除外する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 4 -->
+        <div class="mapping-item"
+          data-answer="既存取引を終了せずリスク相殺用の新規取引を追加する業務には BusinessEvent -> intent: PortfolioRebalancing と 1 件以上の execution 命令を用い、Qualify_PortfolioRebalancing を適用する"
+          data-explanation="<code>Qualify_PortfolioRebalancing</code>（<code>event-qualification-func.rosetta:L536-L544</code>）は <code>businessEvent -&gt; intent = EventIntentEnum -&gt; PortfolioRebalancing</code> かつ <code>execution exists</code> を判定条件としており、既存取引の <code>quantityChange</code> は不要です。一方、<code>Qualify_Compression</code> は <code>quantityChange count &gt; 1</code> かつ <code>execution count = 1</code> を要求します。">
+          <div class="mapping-prompt">
+            演習 4：既存 FX 取引は 1 本も解約せず、複数カウンターパーティ間の為替デルタを縮小するために 2 本のオフセット用 FX Forward を新規投入する場合の CDM マッピングは？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="既存取引を終了せずリスク相殺用の新規取引を追加する業務には BusinessEvent -> intent: PortfolioRebalancing と 1 件以上の execution 命令を用い、Qualify_PortfolioRebalancing を適用する">既存取引を終了せずリスク相殺用の新規取引を追加する業務には BusinessEvent -&gt; intent: PortfolioRebalancing と 1 件以上の execution 命令を用い、Qualify_PortfolioRebalancing を適用する</option>
+              <option value="intent を Compression に設定して 2 件の execution 命令だけを入れれば Qualify_Compression が成立する">intent を Compression に設定して 2 件の execution 命令だけを入れれば Qualify_Compression が成立する</option>
+              <option value="intent は省略して 2 件の execution 命令を入れれば、Qualify_PortfolioRebalancing が自動でリバランシングと判定する">intent は省略して 2 件の execution 命令を入れれば、Qualify_PortfolioRebalancing が自動でリバランシングと判定する</option>
+              <option value="CounterpartyPositionBusinessEvent の intent に PortfolioRebalancing を設定して処理する">CounterpartyPositionBusinessEvent の intent に PortfolioRebalancing を設定して処理する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Mapping 5 -->
+        <div class="mapping-item"
+          data-answer="相対 OTC FX の CSA 担保・エクスポージャー集約には Portfolio（AggregationParameters: dateTime 必須）と PortfolioState を用いて Exposure -> tradePortfolio へ接続し、CounterpartyPositionState は清算・上場系の合算ポジション主体向けとして区別する"
+          data-explanation="<code>Portfolio</code> / <code>AggregationParameters</code>（<code>dateTime (1..1)</code> 必須）/ <code>PortfolioState</code>（<code>event-position-type.rosetta:L45-L72</code>）は <code>Exposure -&gt; tradePortfolio</code>（<code>event-common-type.rosetta:L707</code>）へ直結します。<code>CounterpartyPositionState</code>（<code>L208-L214</code>）には <code>resetHistory</code>・<code>transferHistory</code> や <code>Create_*</code> 遷移関数が未整備のため、相対 OTC FX の主管理には <code>TradeState</code>＋<code>PortfolioState</code> を使います。">
+          <div class="mapping-prompt">
+            演習 5：相対 OTC FX（Forward / NDF / Option）の CSA 変動証拠金計算に向けたポートフォリオ集約と、清算・上場系ポジション管理との型選択として適切な設計は？
+          </div>
+          <div class="mapping-controls">
+            <select class="mapping-select">
+              <option value="">-- 構成を選択してください --</option>
+              <option value="相対 OTC FX のすべての個別取引を廃止して CounterpartyPositionState のみに統合し、NDF の Fixing リセットと現金決済をその resetHistory と transferHistory に記録する">相対 OTC FX のすべての個別取引を廃止して CounterpartyPositionState のみに統合し、NDF の Fixing リセットと現金決済をその resetHistory と transferHistory に記録する</option>
+              <option value="AggregationParameters はすべての属性が任意のため dateTime を省略して PortfolioState を構築し、WorkflowStep -> counterpartyPositionBusinessEvent へ格納する">AggregationParameters はすべての属性が任意のため dateTime を省略して PortfolioState を構築し、WorkflowStep -&gt; counterpartyPositionBusinessEvent へ格納する</option>
+              <option value="相対 OTC FX の CSA 担保・エクスポージャー集約には Portfolio（AggregationParameters: dateTime 必須）と PortfolioState を用いて Exposure -> tradePortfolio へ接続し、CounterpartyPositionState は清算・上場系の合算ポジション主体向けとして区別する">相対 OTC FX の CSA 担保・エクスポージャー集約には Portfolio（AggregationParameters: dateTime 必須）と PortfolioState を用いて Exposure -&gt; tradePortfolio へ接続し、CounterpartyPositionState は清算・上場系の合算ポジション主体向けとして区別する</option>
+              <option value="PortfolioState の positions には CollateralPosition だけを格納し、product は空にして asset のみを必須指定する">PortfolioState の positions には CollateralPosition だけを格納し、product は空にして asset のみを必須指定する</option>
+            </select>
+            <button class="btn-check">検証</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 7: Retrieval Practice Quiz -->
+    <section>
+      <h2>7. 実践演習②：記憶定着 4 択クイズ（Retrieval Practice）</h2>
+      <p>
+        本文を見ずに、<code>Valuation</code>・<code>ValuationInstruction</code>・<code>Qualify_ValuationUpdate</code>・<code>FxMarkToMarket</code>・<code>Qualify_Compression</code>・<code>Qualify_PortfolioRebalancing</code>・<code>PortfolioState</code>・<code>CounterpartyPosition</code> の一次ソース仕様を記憶から引き出して回答してください。
+      </p>
+
+      <div class="quiz-container">
+        <!-- Q1: Correct = index 2 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>Valuation -&gt; condition ValuationType</code>（<code>event-common-type.rosetta:L292-L293</code>）は <code>required choice method, source</code> を要求し、<code>Create_Valuation</code>（<code>event-common-func.rosetta:L1154-L1170</code>）は <code>replace = True</code> の場合に既存 <code>valuationHistory</code> を空にして新評価へ置換します。また <code>Money</code> は <code>Quantity</code> 継承のため負の時価も格納可能であり、<code>Qualify_ValuationUpdate</code>（<code>event-qualification-func.rosetta:L862-L869</code>）は単一 <code>instruction only-element</code> かつ <code>valuation only exists</code> のみ判定します。">
+          <div class="quiz-q-title">
+            Q1. <code>Valuation</code>・<code>ValuationInstruction</code>・<code>Create_Valuation</code> の一次ソース仕様として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">評価額は非負数量型であり評価損の負値は別属性で符号指定する型</button>
+            <button class="quiz-option-btn">評価手法と外部情報源は両方同時に入力するのが一次ソースの規則</button>
+            <button class="quiz-option-btn">評価手法か情報源の一方必須で置換真なら既存の評価履歴を消す式</button>
+            <button class="quiz-option-btn">複数取引の時価更新を単一イベントへ束ねても評価更新判定は通る</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q2: Correct = index 0 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="0"
+          data-explanation="<code>FxMarkToMarket</code>（<code>event-position-func.rosetta:L9-L41</code>）は <code>(quotedQuantity / interpolatedRate - baseQuantity) * interpolatedRate</code>（Quoted 通貨建て未割引額）を返し、<code>payout as SettlementPayout only-element</code>・<code>tradeLot only-element</code>・<code>priceQuantity -&gt; quantity</code> から 2 通貨取得する構造のため、単一 <code>PriceQuantity</code> ＋ <code>derivedQuantity</code> 形式や FX Swap・FX Option にはそのまま適用できません。">
+          <div class="quiz-q-title">
+            Q2. <code>event-position-func.rosetta</code> に定義された <code>FxMarkToMarket</code> の仕様と適用限界として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">単一決済ペイアウト前提で対価通貨建ての未割引時価を算出する</button>
+            <button class="quiz-option-btn">為替スワップ二脚とオプションのデルタを標準割引計算する関数</button>
+            <button class="quiz-option-btn">支払受取方向を参照して売買別の符号反転を自動実行する仕様だ</button>
+            <button class="quiz-option-btn">算出数量属性から対価通貨額を読むため単一価格数量へ直接対応</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q3: Correct = index 3 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="3"
+          data-explanation="<code>Qualify_Compression</code>（<code>event-qualification-func.rosetta:L139-L146</code>）の判定式は <code>execution count = 1 and quantityChange count &gt; 1</code> 固定であるため、新規代替取引が 0 本（完全相殺）または 2 本以上生成される圧縮では <code>False</code> になります。一方、<code>Qualify_PortfolioRebalancing</code>（<code>L536-L544</code>）は <code>intent = PortfolioRebalancing and execution exists</code> で判定し、既存取引の <code>quantityChange</code> は不要です。">
+          <div class="quiz-q-title">
+            Q3. <code>Qualify_Compression</code> と <code>Qualify_PortfolioRebalancing</code> の一次ソース判定式に関する記述として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">圧縮判定は新規約定が零本または二本以上の多対多圧縮にも真返す</button>
+            <button class="quiz-option-btn">再均衡判定は意図属性が空でも新規約定があれば自動で真を返す式</button>
+            <button class="quiz-option-btn">圧縮判定は分割命令と意図属性の一致のみを必須条件とする設計だ</button>
+            <button class="quiz-option-btn">圧縮は新規一件と数量変更複数で再均衡は意図と新規約定で判定す</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q4: Correct = index 1 (All 4 options = 29 chars) -->
+        <div class="quiz-question-card" data-correct-index="1"
+          data-explanation="<code>AggregationParameters</code>（<code>event-position-type.rosetta:L57-L67</code>）は docstring 上「全属性任意」と記載されていますが、実際の型定義では <code>dateTime zonedDateTime (1..1)</code> が必須です。また <code>PortfolioState</code>（<code>L45-L55</code>）は <code>condition Initialisation</code> で初期状態（<code>portfolioStateReference is absent</code>）時に <code>positions</code> と <code>eventReference</code> が空であることを要求し、<code>Exposure -&gt; tradePortfolio</code>（<code>event-common-type.rosetta:L707</code>）から参照されます。">
+          <div class="quiz-q-title">
+            Q4. <code>Portfolio</code>・<code>AggregationParameters</code>・<code>PortfolioState</code> の一次ソース仕様として正しいものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">集約条件は注釈通り全属性任意であり基準日時も省略可能である</button>
+            <button class="quiz-option-btn">集約条件は基準日時が必須で状態は系譜参照と連動した制約持つ</button>
+            <button class="quiz-option-btn">ポートフォリオ状態は単独ルート型で担保露出型からは参照不可</button>
+            <button class="quiz-option-btn">集約実行関数は内部に標準合算処理が実装済みで外部実装は不要</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+
+        <!-- Q5: Correct = index 2 (All 4 options = 30 chars) -->
+        <div class="quiz-question-card" data-correct-index="2"
+          data-explanation="<code>CounterpartyPositionState</code>（<code>event-common-type.rosetta:L208-L214</code>）は <code>observationHistory</code> と <code>valuationHistory</code> のみを持ち、<code>TradeState</code> にある <code>resetHistory</code>・<code>transferHistory</code> は存在しません。また <code>CounterpartyPositionBusinessEvent</code>（<code>L97-L104</code>）は必須の <code>intent: PositionEventIntentEnum</code>（<code>Valuation</code> を含む 7 値）を持ち、<code>WorkflowStep</code> では <code>businessEvent</code>・<code>proposedEvent</code> と <code>required choice</code> で排他です。">
+          <div class="quiz-q-title">
+            Q5. <code>CounterpartyPositionState</code> と <code>CounterpartyPositionBusinessEvent</code> の仕様として一次ソースと一致するものはどれか？
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option-btn">取引状態と同じくリセット履歴と移転履歴の両属性を備える構造だ</button>
+            <button class="quiz-option-btn">作業手順内で通常の業務イベントと同一ステップへ同時格納できる</button>
+            <button class="quiz-option-btn">観測と評価の履歴のみを持ち業務イベントとは三者択一で排他管理</button>
+            <button class="quiz-option-btn">合算ポジション専用のプリミティブ遷移関数と判定関数が完備済み</button>
+          </div>
+          <div class="feedback-msg"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Footer: Primary Source Recommendation & Agent Reminder -->
+    <footer class="lesson-footer">
+      <div class="callout">
+        <div class="callout-title">📚 今回の推奨一次ソース（直接開いて確認してください）</div>
+        <ul style="margin-bottom: 0;">
+          <li>
+            <strong>日次時価評価・Delta 更新・評価履歴</strong>：<code>common-domain-model/rosetta-source/src/main/rosetta/event-common-type.rosetta</code>（<code>PrimitiveInstruction -&gt; valuation</code> L58、<code>ValuationInstruction</code> L109-L111、<code>TradeState</code> L198-L206、<code>Valuation</code> / <code>condition ValuationType</code> L282-L293、<code>TradePricingReport</code> L684-L687）、<code>event-common-enum.rosetta</code>（<code>ValuationTypeEnum</code> L159-L161、<code>ValuationSourceEnum</code> L163-L164、<code>ValuationScopeEnum</code> L166-L168、<code>PriceTimingEnum</code> L170-L172）、<code>observable-asset-type.rosetta</code>（<code>Money extends Quantity</code> L245-L249）、<code>event-common-func.rosetta</code>（<code>Create_Valuation</code> L1154-L1170、<code>Create_TradeState</code> 第 10 段階 L2147-L2240）、<code>event-qualification-func.rosetta</code>（<code>Qualify_ValuationUpdate</code> L862-L869）
+          </li>
+          <li>
+            <strong>FX 時価算出関数とテスト検証</strong>：<code>event-position-func.rosetta</code>（<code>FxMarkToMarket</code> L9-L41、<code>InterpolateForwardRate</code> L43-L48）、<code>src/test/java/cdm/event/position/functions/FxMarkToMarketTest.java</code>（<code>L20-L87</code>）
+          </li>
+          <li>
+            <strong>コンプレッション &amp; ポートフォリオ・リバランシング</strong>：<code>event-qualification-func.rosetta</code>（<code>Qualify_Compression</code> L139-L146、<code>Qualify_PortfolioRebalancing</code> L536-L544）、<code>event-common-enum.rosetta</code>（<code>EventIntentEnum -&gt; Compression / PortfolioRebalancing</code> L31, L47、<code>InstructionFunctionEnum -&gt; Compression</code> L78）、<code>event-common-func.rosetta</code>（<code>Create_BusinessEvent</code> L2110-L2142）、検証済みサンプル <code>src/main/resources/functions/business-event/compression/compression-func.md</code>・<code>compression-func-input.json</code>・<code>compression-func-output.json</code>
+          </li>
+          <li>
+            <strong>ポートフォリオ集約 &amp; 合算ポジション</strong>：<code>event-position-type.rosetta</code>（<code>ContractBase</code> L14-L20、<code>CounterpartyPosition</code> L22-L29、<code>PositionBase</code> / <code>Position</code> L31-L43、<code>PortfolioState</code> / <code>condition Initialisation</code> / <code>condition NonTransferable</code> L45-L55、<code>AggregationParameters</code> L57-L67、<code>Portfolio</code> L69-L72）、<code>event-position-enum.rosetta</code>（<code>PositionStatusEnum</code> L4-L9）、<code>event-position-func.rosetta</code>（<code>EvaluatePortfolioState</code> L50-L56）、<code>event-common-type.rosetta</code>（<code>CounterpartyPositionBusinessEvent</code> L97-L104、<code>CounterpartyPositionState</code> L208-L214、<code>Lineage</code> L509-L515、<code>Exposure</code> / <code>MarginCallExposure</code> L706-L725）、<code>event-common-enum.rosetta</code>（<code>PositionEventIntentEnum</code> L52-L60）、<code>event-common-func.rosetta</code>（<code>Create_ExposureFromTrades</code> L2321-L2342）、<code>event-workflow-type.rosetta</code>（<code>WorkflowStep</code> / <code>condition CounterpartyPositionBusinessEventOrBusinessEventOrProposedEventChoice</code> L38-L65）
+          </li>
+        </ul>
+      </div>
+
+      <div class="callout callout-mission">
+        <div class="callout-title">💬 講師（エージェント）への質問・次のステップ</div>
+        <p style="margin-bottom: 0;">
+          今回の内容（日次時価評価の <code>replace</code> 運用設計、<code>FxMarkToMarket</code> と自社プライサーの境界、多対多コンプレッションの Qualification 対応、<code>PortfolioState</code> vs <code>CounterpartyPosition</code> の選定など）について疑問点や実務データの相談があれば、いつでもチャットで質問してください。<br />
+          理解が固まったら、いよいよ最終回となる <strong>Phase 6・Lesson 0019（早期終了・解約・延長条項（組込条項）と FX 実務商品の CDM 拡張境界：<code>EarlyTerminationProvision</code> / <code>CancelableProvision</code> / <code>ExtendibleProvision</code>、Window Forward / FX Digital / TARF における <code>nonStandardisedTerms</code> と拡張設計ガイドライン）</strong> へ進みましょう。
+        </p>
+      </div>
+
+      <div class="site-disclaimer">
+        <p><strong>免責事項 (Disclaimer)</strong>: 本ドキュメントは個人の学習・研究目的でAIエージェント（Google Gemini）を用いて生成された私的な資料であり、「現状有姿（AS IS）」で提供されます。作成者は記載内容の正確性・完全性・最新性を保証せず、金融取引・法務・投資等の専門的助言を提供するものではありません。本情報の利用により生じたいかなる損害についても、作成者は一切の責任を負いません。</p>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/cdm-learning.js"></script>
+</body>
+
+</html>

@@ -393,6 +393,72 @@
           <td><code>BookingParty</code> は非報告ワークフロー（Sales–Trading 内部取引等）での自社側明示に用い、Back-to-Back の 2 取引は <code>ExecutionDetails -&gt; packageReference</code>（<code>IdentifiedList</code>：<code>componentId (2..*)</code> に自取引 ID を含むこと：<code>condition PackageTrade</code>）で結ぶ。FX PB Give-up では <code>PrimeBroker</code>（CCP を使わず 2 者間に割り込む信用仲介機関）と <code>Beneficiary</code>（実質受益ファンド）を用い、Street Side と Client Side の 2 本で構成するが、現行 <code>event-qualification-func.rosetta</code> に <code>Qualify_GiveUp</code> は存在しない。</td>
           <td><span class="cite-badge">base-staticdata-party-type.rosetta:L169-L175</span><br /><span class="cite-badge">base-staticdata-party-enum.rosetta:L62-L118</span><br /><span class="cite-badge">base-staticdata-identifier-type.rosetta:L28-L33</span><br /><span class="cite-badge">event-common-type.rosetta:L315-L317, L492-L501</span></td>
         </tr>
+        <tr>
+          <td><strong>付帯手数料・一時キャッシュフローと価格内訳コミッション</strong><br />Ancillary Fees (UnscheduledTransfer vs PriceSchedule)</td>
+          <td><code>UnscheduledTransfer</code><br /><code>UnscheduledTransferEnum</code><br /><code>PriceOperandEnum -&gt; Commission</code><br /><code>PriceSubTypeEnum -&gt; Fee / Rebate</code></td>
+          <td>現行 CDM では旧 <code>FeeTypeEnum</code>・<code>CashPrice</code>・<code>Payout -&gt; cashflow</code> は廃止されており、ブローカー手数料（<code>BrokerageCommission</code>）・一部/全解約金（<code>PartialTermination</code> / <code>Termination</code>）・更改料（<code>Novation</code>）・条件変更料（<code>Renegotiation</code>）・プレミアム（<code>Premium</code>）・アップフロント（<code>Upfront</code>）はすべて <code>UnscheduledTransfer</code> として <code>transferHistory</code> へ記録する。レート内訳のコミッションは <code>PriceComposite</code> + <code>PriceOperandEnum -&gt; Commission</code> を使用（<code>PriceSubTypeEnum -&gt; Fee / Rebate</code> は <code>condition InterestRateFeeType</code> により <code>InterestRate</code> 限定）。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L243-L274</span><br /><span class="cite-badge">product-common-settlement-enum.rosetta:L23-L34</span><br /><span class="cite-badge">observable-asset-enum.rosetta:L347-L361</span><br /><span class="cite-badge">observable-asset-type.rosetta:L124-L201</span></td>
+        </tr>
+        <tr>
+          <td><strong>決済ネッティング・PvP・SSI・ペアオフ</strong><br />Settlement Netting, PvP, Standard Settlement Style &amp; Pair-Off</td>
+          <td><code>SettlementBase</code><br /><code>StandardSettlementStyleEnum</code><br /><code>TransferSettlementEnum</code><br /><code>TransferStatusEnum -&gt; Netted</code><br /><code>Create_PairOffInstruction</code> / <code>Qualify_PairOff</code></td>
+          <td>契約側（<code>SettlementTerms</code>）で PvP 同時決済（<code>PaymentVersusPayment</code>）、SSI・ネッティング方針（<code>Standard</code> / <code>Net</code> / <code>StandardAndNet</code> / <code>PairAndNet</code>）、現金決済センター（<code>cashSettlementCentre</code>）を宣言する。実行後は各原取引のグロス <code>TransferState</code> を削除せず <code>transferStatus = Netted</code> へ更新し、独立ルート型の純額 <code>TransferState</code>（<code>Settled</code>）と共通バッチ ID で突合する。<code>Create_PairOffInstruction</code> は既存取引を閉鎖せず <code>packageReference</code> で束ねる。</td>
+          <td><span class="cite-badge">product-common-settlement-type.rosetta:L367-L394</span><br /><span class="cite-badge">product-common-settlement-enum.rosetta:L47-L57</span><br /><span class="cite-badge">event-common-enum.rosetta:L66-L71</span><br /><span class="cite-badge">event-common-func.rosetta:L1651-L1693</span><br /><span class="cite-badge">event-qualification-func.rosetta:L443-L476</span></td>
+        </tr>
+        <tr>
+          <td><strong>約定前与信チェックとワークフロー承認・照合状態</strong><br />Pre-Trade Credit Limit &amp; Workflow Approval / Status</td>
+          <td><code>CreditLimitInformation</code><br /><code>LimitApplicableExtended</code><br /><code>CreditLimitUtilisation</code><br /><code>WorkflowStepApproval</code><br /><code>WorkflowState</code> / <code>WorkflowStatusEnum</code></td>
+          <td><code>WorkflowStep -&gt; creditLimitInformation</code> 配下で与信枠種別（<code>Notional</code> / <code>NPV</code> / <code>IM</code> 等）、階層（<code>Account</code> / <code>Customer</code> / <code>House</code>）、総枠（<code>limitAmount</code>）・本件影響額（<code>limitImpactDueToTrade</code>）・残余枠（<code>amountRemaining</code>：pending 非控除）、<code>clipSize</code> / <code>velocity</code> を記録する。<code>amountUtilized</code> と <code>utilization</code>（<code>executed</code> / <code>pending</code> 内訳）は <code>optional choice</code> 排他。確認・照合状態は <code>WorkflowState -&gt; workflowStatus</code>（14 値：<code>Alleged</code> / <code>Affirmed</code> / <code>Confirmed</code> 等）で管理する。</td>
+          <td><span class="cite-badge">event-workflow-type.rosetta:L9-L36, L55-L56, L92-L119, L130-L133</span><br /><span class="cite-badge">event-workflow-enum.rosetta:L4-L11, L30-L52</span></td>
+        </tr>
+        <tr>
+          <td><strong>再配分と訂正・取消 vs 合意条件変更・期日短縮</strong><br />Reallocation &amp; ActionEnum (Correct / Cancel) vs Renegotiation / Cancellation</td>
+          <td><code>Qualify_Reallocation</code><br /><code>ActionEnum</code>（<code>New</code> / <code>Correct</code> / <code>Cancel</code>）<br /><code>Qualify_Renegotiation</code><br /><code>Qualify_Cancellation</code></td>
+          <td><code>Qualify_Reallocation</code> は <code>intent = Reallocation</code>・<code>closed = 0</code>・<code>open = 2</code> 固定（元ファンドの減額維持＋新配分先 1 件）であり、元取引を閉鎖する <code>Qualify_Allocation</code> と異なる。誤入力修正・誤起票取消はワークフロー軸（<code>ActionEnum -&gt; Correct / Cancel</code>）、合意条件変更はライフサイクル軸（<code>Qualify_Renegotiation</code>：現行判定式は <code>transfer</code> 未対応）。なお <code>Qualify_Cancellation</code> は誤起票取消ではなく契約の <code>terminationDate</code> 前倒し短縮を指す。</td>
+          <td><span class="cite-badge">event-common-enum.rosetta:L19-L22, L49</span><br /><span class="cite-badge">event-workflow-func.rosetta:L15-L62</span><br /><span class="cite-badge">event-qualification-func.rosetta:L53-L97, L557-L598</span><br /><span class="cite-badge">ingest-fpml-confirmation-common-func.rosetta:L1023-L1035</span></td>
+        </tr>
+        <tr>
+          <td><strong>日次時価評価・Delta 更新・評価履歴</strong><br />Valuation, ValuationInstruction &amp; ValuationUpdate</td>
+          <td><code>Valuation</code> / <code>ValuationInstruction</code><br /><code>Create_Valuation</code><br /><code>Qualify_ValuationUpdate</code><br /><code>TradeState -&gt; valuationHistory</code></td>
+          <td>取引（<code>scope: Trade</code>）や担保（<code>scope: Collateral</code>）の時価（<code>amount: Money</code>、負値許容）・オプション <code>delta</code>・評価日時を保持する。<code>condition ValuationType</code> により自社手法（<code>method</code>：<code>MarkToMarket</code> / <code>MarkToModel</code>）と外部提供（<code>source</code>：<code>CentralCounterparty</code>）は <code>required choice</code> 排他。<code>ValuationInstruction -&gt; replace</code> で既存履歴の置換（<code>True</code>）と追記（<code>False</code>）を切り替え、<code>Qualify_ValuationUpdate</code> は単一取引（<code>instruction only-element</code>）かつ <code>valuation only exists</code> を要求する。</td>
+          <td><span class="cite-badge">event-common-type.rosetta:L58, L109-L111, L206, L282-L293</span><br /><span class="cite-badge">event-common-enum.rosetta:L159-L172</span><br /><span class="cite-badge">event-common-func.rosetta:L1154-L1170</span><br /><span class="cite-badge">event-qualification-func.rosetta:L862-L869</span></td>
+        </tr>
+        <tr>
+          <td><strong>FX フォワード時価算出関数・レート補間フック</strong><br />FX Mark-to-Market &amp; Forward Rate Interpolation</td>
+          <td><code>FxMarkToMarket</code><br /><code>InterpolateForwardRate</code></td>
+          <td>単一 <code>SettlementPayout</code>・単一 <code>TradeLot</code> 前提のサンプル時価算出関数。<code>[codeImplementation]</code> の <code>InterpolateForwardRate</code> から得た補間レートで Quoted 通貨建ての未割引差額を計算する。2 要素 <code>PriceQuantity -&gt; quantity</code> 取得前提・<code>payerReceiver</code> 方向非考慮・未割引・<code>OptionPayout</code> 非対応のため、本番の CSA OIS 割引 PV や FX Swap / Option 評価では外部プライサーの結果を <code>ValuationInstruction</code> で格納する。</td>
+          <td><span class="cite-badge">event-position-func.rosetta:L9-L48</span><br /><span class="cite-badge">FxMarkToMarketTest.java:L20-L87</span></td>
+        </tr>
+        <tr>
+          <td><strong>コンプレッションとポートフォリオ・リバランシング</strong><br />Trade Compression &amp; Portfolio Rebalancing</td>
+          <td><code>Qualify_Compression</code><br /><code>Qualify_PortfolioRebalancing</code><br /><code>EventIntentEnum -&gt; Compression / PortfolioRebalancing</code></td>
+          <td>コンプレッションは単一 <code>BusinessEvent</code> 内に複数既存取引の <code>quantityChange</code>（全解約または一部減額）と新規統合取引の <code>execution</code> を並列配置して原子的に実行する（現行 <code>Qualify_Compression</code> は <code>execution count = 1 and quantityChange count &gt; 1</code> 固定のため 0 本相殺や 2 本以上生成時は <code>False</code> になる）。リバランシングは既存取引を残したまま相殺用の新規 <code>execution</code> を <code>intent: PortfolioRebalancing</code> 付きで追加する。</td>
+          <td><span class="cite-badge">event-qualification-func.rosetta:L139-L146, L536-L544</span><br /><span class="cite-badge">event-common-enum.rosetta:L31, L47, L78</span><br /><span class="cite-badge">compression-func-output.json</span></td>
+        </tr>
+        <tr>
+          <td><strong>ポートフォリオ集約と合算ポジションの 2 系統</strong><br />PortfolioState / AggregationParameters vs CounterpartyPosition</td>
+          <td><code>Portfolio</code> / <code>PortfolioState</code><br /><code>AggregationParameters</code> / <code>Position</code><br /><code>CounterpartyPosition</code> / <code>CounterpartyPositionState</code><br /><code>CounterpartyPositionBusinessEvent</code></td>
+          <td><code>Portfolio</code> は <code>AggregationParameters</code>（<code>dateTime (1..1)</code> 必須）に基づくイベント集約ビューであり、<code>PortfolioState</code>（<code>positions</code>＋<code>lineage</code>）は <code>Exposure -&gt; tradePortfolio</code> 経由で担保マージンコールに接続する。一方、<code>CounterpartyPositionState</code> は CCP 清算・上場系などの合算ポジション主体であり、<code>WorkflowStep -&gt; counterpartyPositionBusinessEvent</code>（必須 <code>PositionEventIntentEnum</code>）で管理されるが、<code>resetHistory</code>・<code>transferHistory</code> および <code>Create_*</code> 遷移関数は未定義。</td>
+          <td><span class="cite-badge">event-position-type.rosetta:L14-L72</span><br /><span class="cite-badge">event-position-enum.rosetta:L4-L9</span><br /><span class="cite-badge">event-position-func.rosetta:L50-L56</span><br /><span class="cite-badge">event-common-type.rosetta:L97-L104, L208-L214, L509-L515</span><br /><span class="cite-badge">event-workflow-type.rosetta:L42, L64-L65</span></td>
+        </tr>
+        <tr>
+          <td><strong>早期終了・解約・延長条項（組込条項・5 条項排他）</strong><br />TerminationProvision (EarlyTermination / Cancelable / Extendible / Evergreen / Recall)</td>
+          <td><code>TerminationProvision</code><br /><code>EarlyTerminationProvision</code><br /><code>CancelableProvision</code><br /><code>ExtendibleProvision</code></td>
+          <td><code>EconomicTerms -&gt; terminationProvision (0..1)</code> 配下に 5 カテゴリを <code>required choice</code> 排他で配置する。時価（Fair Value）決済型のブレイク条項は <code>EarlyTerminationProvision</code>（内側の <code>mandatoryEarlyTermination</code> と <code>optionalEarlyTermination</code> は同時指定可）、無償・固定フィー解約は <code>CancelableProvision</code>、期間延長権は <code>ExtendibleProvision</code> を用いる。計算代理人・行使通知受取先を指定する場合は <code>TradableProduct -&gt; ancillaryParty</code> へ対応する <code>AncillaryRoleEnum</code> 登録が必須。行使時は <code>Create_Exercise</code>（<code>OptionPayout</code> 専用）を使わず <code>QuantityChange</code>・<code>Transfer</code>・<code>TermsChange</code> 等で構成する。</td>
+          <td><span class="cite-badge">product-template-type.rosetta:L45, L368-L402, L475-L607, L655-L670, L892-L899</span><br /><span class="cite-badge">event-common-enum.rosetta:L37, L44-L46</span><br /><span class="cite-badge">event-common-func.rosetta:L541-L542</span></td>
+        </tr>
+        <tr>
+          <td><strong>非標準経済条件フラグとタクソノミ分離制約</strong><br />Non-Standardised Terms &amp; ProductTaxonomy</td>
+          <td><code>EconomicTerms -&gt; nonStandardisedTerms</code><br /><code>ProductTaxonomy</code><br /><code>condition PrimaryAssetClass</code><br /><code>condition TaxonomyType</code></td>
+          <td>Window Forward・FX Digital・TARF のように標準スキーマに含まれない追加経済条件を持つ場合、<code>nonStandardisedTerms = True</code> を設定する。このとき <code>NonTransferableProduct -&gt; condition PrimaryAssetClass</code> により <code>taxonomy -&gt; primaryAssetClass</code>（FX は <code>ForeignExchange</code>）が必須となるが、<code>ProductTaxonomy -&gt; condition TaxonomyType</code>（<code>required choice source, primaryAssetClass, secondaryAssetClass</code>）のため、<code>primaryAssetClass</code> と <code>source: Other</code>（独自商品名）は <code>taxonomy</code> 配列の別要素へ分けて格納する必要がある。</td>
+          <td><span class="cite-badge">product-template-type.rosetta:L47, L307-L315</span><br /><span class="cite-badge">base-staticdata-asset-common-type.rosetta:L89-L99</span><br /><span class="cite-badge">product-qualification-func.rosetta:L1919-L1959</span></td>
+        </tr>
+        <tr>
+          <td><strong>期間指定先渡（ウィンドウ・フォワード）と営業日幅</strong><br />Window Forward / Flexible Term Forward</td>
+          <td><code>SettlementDate -&gt; businessDateRange</code><br /><code>BusinessDateRange</code></td>
+          <td>連続する営業日レンジ内の任意日に受渡・分割引出できる為替予約。CDM では <code>SettlementPayout -&gt; settlementTerms -&gt; settlementDate -&gt; businessDateRange</code> で営業日幅を表現できるが、最小引出額・通知受付時間帯・決済オフセット属性は <code>SettlementPayout</code> に存在せず、FpML 変換出力 <code>fx-ex27-flexible-term-forward.json</code> でも <code>product</code>・<code>tradeLot</code> が空のため、<code>nonStandardisedTerms = True</code> と拡張層による補完が必要。</td>
+          <td><span class="cite-badge">product-common-settlement-type.rosetta:L249-L267</span><br /><span class="cite-badge">base-datetime-type.rosetta:L92-L109</span><br /><span class="cite-badge">fx-ex27-flexible-term-forward.json</span></td>
+        </tr>
       </tbody>
     </table>
 
